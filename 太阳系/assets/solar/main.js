@@ -15,6 +15,7 @@ import { createHud } from "./hud.js";
 import { createCameraRig } from "./camera.js";
 import { createLabels } from "./labels.js";
 import { createLightView } from "./light-view.js";
+import { createBarycenterView } from "./barycenter-view.js";
 import { createLightHud } from "./light-hud.js";
 import { createTimePanel } from "./time-panel.js";
 
@@ -76,6 +77,7 @@ const hud = createHud({
 });
 rig = createCameraRig({ canvas, camera, space, hud });
 const labels = createLabels({ space, rig, camera });
+const baryView = createBarycenterView(scene, camera);
 
 // 两个抽屉互不干涉，可同时打开 / 关闭（?time=1 与 ?light=1 也可同给）
 const lightHud = createLightHud({ hud, lightView, getFocusTarget: rig.getFocusTarget });
@@ -144,6 +146,13 @@ function animate() {
 
   // 太阳指示点：按投影尺寸淡入淡出，与行星光点同一规则
   updateMinDot(sunDot, ORIGIN, SUN_CFG.radius, camera, innerHeight, SUN_DOT_STYLE);
+
+  // 太阳系质心标记：仅聚焦太阳时显示（纯展示，不进聚焦列表）
+  const focus = rig.getFocusTarget();
+  const baryR = baryView.update(simTime, focus ? focus.cfg : null);
+  if (focus && focus.cfg === SUN_CFG) {
+    hud.setBaryOffset(`${baryR.toFixed(2)} R☉ · ${baryR < 1 ? "日面内" : "日面外"}`);
+  }
 
   // 月球指示点：球体仍是亚像素大小时显示
   if (moonMesh && moonDot) {

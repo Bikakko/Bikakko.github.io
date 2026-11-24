@@ -92,6 +92,7 @@ const MERCURY = defineBody({
   obliquityDeg: 0.034,
 
   moons: 0, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 6023600,   // m/m☉，JPL GM 比值；下同
   colorA: 0x9a8f85, colorB: 0x5c524a, colorC: 0xc9bdb0,
   noiseFreq: 9.0, bandAmp: 0.0,
   // MESSENGER MDIS 665m 自然色全球 mosaic（USGS PD）；陨石坑与辐射纹真实
@@ -121,6 +122,7 @@ const VENUS = defineBody({
   obliquityDeg: 177.362,
 
   moons: 0, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 408523.71,
   // 可见光下的金星是几乎均匀的淡黄白云层，对比很弱；
   // 旧 0.55 带状振幅会做出气态巨行星般的条纹，与真实云层不符。UV 标记未建模。
   // 程序化分支盘心总增益约 ×2.05，且 hex 经 THREE.Color 转线性空间，故通道
@@ -204,6 +206,8 @@ const EARTH = defineBody({
   obliquityDeg: 23.439,
 
   moons: 1, moonsAsOf: "2026-11",
+  // JPL 根数是地月质心，质量也取地月合计（含月球），质心解算才自洽
+  sunMassRatio: 1 / 328900.56,
   colorA: 0x2f6fa8, colorB: 0x2e7a3e, colorC: 0xf2f6ff,
   noiseFreq: 3.6, bandAmp: 0.0,
   earthLike: true,
@@ -239,6 +243,7 @@ const MARS = defineBody({
   obliquityDeg: 23.916,
 
   moons: 2, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 3098708,
   colorA: 0xb5573a, colorB: 0x7d3a26, colorC: 0xe8b08c,
   noiseFreq: 6.0, bandAmp: 0.0,
   // MGS MOLA 彩色晕渲全球 mosaic（USGS PD）：锈色地表、暗色标记与极冠
@@ -270,6 +275,7 @@ const JUPITER = defineBody({
   obliquityDeg: 3.120,
 
   moons: 115, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 1047.3486,
   // Cassini ISS PIA07782 真彩色圆柱全球图（PD-USGov NASA/JPL/SSI）；
   // 加载后 shader 以真实云带替代程序化带纹，下列底色仅作未加载兜底
   mapUrl: "assets/textures/jupiter_2k.jpg",
@@ -306,6 +312,7 @@ const SATURN = defineBody({
   obliquityDeg: 26.730,
 
   moons: 293, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 3497.898,
   // Solar System Scope 土星表面图（CC-BY 4.0，基于 NASA 数据，见 CREDITS.md）；
   // NASA 无土星本体全球等距柱状真彩色产品，故采用此合规源。
   // 加载后 shader 以真实云带替代程序化带纹，下列底色仅作未加载兜底
@@ -367,6 +374,7 @@ const URANUS = defineBody({
   obliquityDeg: 97.770,
 
   moons: 29, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 22902.98,
   // 真实天王星是几乎无特征的淡青蓝（甲烷大气），对比极弱。程序化 ×2.05 增益
   // 下 hex 按增益反推、压低到不裁剪（盘心显示约 159/199/205 淡青）
   colorA: 0x96a6a8, colorB: 0x84979b, colorC: 0xa1b1b3,
@@ -399,6 +407,7 @@ const NEPTUNE = defineBody({
   obliquityDeg: 27.848,
 
   moons: 16, moonsAsOf: "2026-11",
+  sunMassRatio: 1 / 19412.24,
   // 真实海王星是较深的湛蓝，带 subtle 云带与白色云 streak。程序化 ×2.05 增益
   // 下 hex 按增益反推避免裁剪（colorA 盘心约 72/113/205 湛蓝，colorC 白云不超 245）
   colorA: 0x6880a8, colorB: 0x4f648f, colorC: 0x93a0b6,

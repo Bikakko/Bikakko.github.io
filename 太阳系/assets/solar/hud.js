@@ -12,6 +12,7 @@ import {
   TIME_RATES, TIME_RATE_DEFAULT,
 } from "./config.js";
 import { advancedSimDays } from "./light-math.js";
+import { SUN_CFG } from "./bodies.js";
 import {
   utcMsToTTDays, ttDaysToUtcMs, civilParts, formatOffset, weekdayName,
 } from "./ephemeris-time.js";
@@ -48,6 +49,8 @@ export function createHud({ onHome, onEpoch }) {
   const infoPeriod = document.getElementById("infoPeriod");
   const infoMoons = document.getElementById("infoMoons");
   const infoInc = document.getElementById("infoInc");
+  const infoBaryRow = document.getElementById("infoBaryRow");
+  const infoBary = document.getElementById("infoBary");
   const nowBtn = document.getElementById("tpNow");
   const nowStateEl = document.getElementById("tpNowState");
 
@@ -67,8 +70,14 @@ export function createHud({ onHome, onEpoch }) {
       ? `${cfg.moons} 颗${cfg.moonsAsOf ? `（${cfg.moonsAsOf}）` : ""}`
       : "无";
     infoInc.textContent = cfg.incLabel || `${Math.abs(cfg.incDeg).toFixed(3)}°`;
+    infoBaryRow.style.display = cfg === SUN_CFG ? "" : "none";
     infoEl.classList.add("on");
     infoWrap.classList.add("on");
+  }
+  // 质心偏移读数只在聚焦太阳时由主循环逐帧写入
+  let lastBary = "";
+  function setBaryOffset(text) {
+    if (text !== lastBary) { lastBary = text; infoBary.textContent = text; }
   }
   function hideInfo() {
     infoEl.classList.remove("on");
@@ -195,7 +204,7 @@ export function createHud({ onHome, onEpoch }) {
   renderTime();
 
   return {
-    showInfo, hideInfo,
+    showInfo, hideInfo, setBaryOffset,
     advance, updateHud, applySpeed,
     getSimTime: () => simTime,
     getUtcMs: utcMs,

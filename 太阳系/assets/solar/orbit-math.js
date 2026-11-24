@@ -6,6 +6,7 @@
    - 输出为 three.js 的 Y-up 世界坐标：黄道 (x, y, z) → (x, z, -y)
    ============================================================ */
 import { AU_UNIT, TAU, DEG } from "./config.js";
+import { PLANETS } from "./bodies.js";
 
 export function solveKepler(M, e) {
   const m = ((M % TAU) + TAU) % TAU;
@@ -104,4 +105,24 @@ export function orbitalPosition(cfg, days, out) {
     el.aAU, el.e, el.incDeg * DEG, el.nodeDeg * DEG, el.varpiDeg * DEG,
     solveKepler(M, el.e), out,
   );
+}
+
+const _baryV = {
+  x: 0, y: 0, z: 0,
+  set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+};
+
+// 太阳系质心相对日心的偏移（世界单位）：−Σ mᵢrᵢ / (M☉ + Σmᵢ)。
+// 地球一项用 JPL 的地月质心位置配地月合计质量，等价于地球+月球分开求和；
+// 其余行星的卫星质量占比 ≤4e-7，对质心的影响远小于显示精度，忽略。
+export function solarSystemBarycenter(days, out) {
+  let mx = 0, my = 0, mz = 0, mSum = 0;
+  for (const cfg of PLANETS) {
+    const m = cfg.sunMassRatio || 0;
+    orbitalPosition(cfg, days, _baryV);
+    mx += m * _baryV.x; my += m * _baryV.y; mz += m * _baryV.z;
+    mSum += m;
+  }
+  const k = -1 / (1 + mSum);
+  return out.set(mx * k, my * k, mz * k);
 }

@@ -316,6 +316,8 @@
     opacity: 0; transition: opacity 0.5s ease;
   }
   .lbl.on { opacity: 0.92; pointer-events: auto; cursor: pointer; }
+  /* 质心标记是纯展示：不可点击、不聚焦，悬停也不高亮 */
+  .lbl.bary.on { pointer-events: none; cursor: default; }
   .lbl.on:hover {
     color: #fff; border-color: rgba(255, 210, 140, 0.55);
     background: rgba(30, 24, 14, 0.88);
@@ -572,6 +574,7 @@
       <div><span class="k">周期</span><span class="v" id="infoPeriod">—</span></div>
       <div><span class="k">卫星</span><span class="v" id="infoMoons">—</span></div>
       <div><span class="k">轨道倾角</span><span class="v" id="infoInc">—</span></div>
+      <div id="infoBaryRow" style="display:none"><span class="k">质心偏移</span><span class="v" id="infoBary">—</span></div>
     </div>
   </div>
 </div>
