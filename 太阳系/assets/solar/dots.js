@@ -10,7 +10,7 @@ import { dotPixels, dotAppearance } from "./dot-math.js";
 // 所有天体共用一张白色径向渐变贴图，颜色由 material.color 染色，
 // 避免每个天体各建一张 canvas 贴图与材质
 let _dotTex = null;
-function dotTexture() {
+export function dotTexture() {
   if (_dotTex) return _dotTex;
   const cv = document.createElement("canvas");
   cv.width = cv.height = 64;

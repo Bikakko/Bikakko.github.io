@@ -29,8 +29,15 @@ function el() {
 
 function setup() {
   const labelsEl = el();
+  const canvasStub = () => ({
+    width: 0, height: 0,
+    getContext: () => ({
+      createRadialGradient: () => ({ addColorStop() {} }),
+      fillRect() {}, fillStyle: "",
+    }),
+  });
   globalThis.document = {
-    createElement: () => el(),
+    createElement: (tag) => (tag === "canvas" ? canvasStub() : el()),
     getElementById: (id) => (id === "labels" ? labelsEl : null),
   };
   const scene = new THREE.Scene();

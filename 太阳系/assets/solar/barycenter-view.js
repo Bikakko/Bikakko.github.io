@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { SUN_CFG } from "./bodies.js";
 import { solarSystemBarycenter } from "./orbit-math.js";
+import { dotTexture } from "./dots.js";
 
 const COLOR = 0x8fd8ff;
 
@@ -17,7 +18,7 @@ export function createBarycenterView(scene, camera) {
   scene.add(group);
 
   const dotMat = new THREE.PointsMaterial({
-    size: 7, sizeAttenuation: false, color: COLOR,
+    size: 9, sizeAttenuation: false, color: COLOR, map: dotTexture(),
     transparent: true, opacity: 0.9,
     depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
   });
