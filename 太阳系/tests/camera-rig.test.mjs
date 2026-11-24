@@ -23,6 +23,7 @@ function makeRig(aspect = 1) {
   globalThis.addEventListener = on(win);
   globalThis.document = {
     addEventListener: on(doc),
+    getElementById: () => null,
     documentElement: { classList: { add() {}, remove() {} } },
   };
   const canvas = {
@@ -60,10 +61,19 @@ function makeRig(aspect = 1) {
     fire(win, type, e);
     return e;
   };
-  return { rig, orbit: rig.orbit, camera, planets, win, cvs, step, wheel, key };
+  return { rig, orbit: rig.orbit, camera, planets, win, cvs, doc, step, wheel, key };
 }
 
 const close = (a, b, tol) => Math.abs(a - b) <= tol;
+
+test("右键菜单只在 canvas/标签层屏蔽，不再全文档屏蔽（面板输入框可粘贴）", () => {
+  const { cvs, doc } = makeRig();
+  assert.equal((cvs.contextmenu || []).length, 1, "canvas 应屏蔽右键菜单");
+  assert.equal((doc.contextmenu || []).length, 0, "不应在整个文档上屏蔽右键");
+  let prevented = false;
+  cvs.contextmenu[0]({ preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+});
 
 test("滚轮推拉：tDist 立即生效，dist 对数缓动单调收敛", () => {
   const { rig, orbit, step, wheel } = makeRig();
