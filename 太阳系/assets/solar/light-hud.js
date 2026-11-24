@@ -170,8 +170,8 @@ export function createLightHud({ hud, lightView, getFocusTarget = () => null }) 
 
   function toggle() {
     const next = !on;
-    // 打开即开始；倍率保持用户当前选择（默认 1:1 真实时间），不再自动切换
-    if (next && !qLightStatic) hud.setPaused(false);
+    // 只有首次打开发射光球时才解除暂停；重新打开保留用户的播放/暂停选择
+    if (next && emissionT === null && !qLightStatic) hud.setPaused(false);
     setOn(next);
   }
   function togglePlay() {

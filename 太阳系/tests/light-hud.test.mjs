@@ -56,12 +56,12 @@ function setup({ autoOpen = true, focusCfg = PLANETS[2] } = {}) {
     return updateLightView(...args);
   };
 
-  let simTime = 0, rate = "真实时间 1:1", setSimTimeCalls = 0;
+  let simTime = 0, rate = "真实时间 1:1", setSimTimeCalls = 0, paused = false;
   const hud = {
     getSimTime: () => simTime,
     setSimTime: (v) => { simTime = v; setSimTimeCalls++; },
     rateLabel: () => rate,
-    setPaused() {}, togglePaused() {},
+    setPaused(v) { paused = v; }, togglePaused() { paused = !paused; },
   };
   let focusTarget = focusCfg ? { cfg: focusCfg } : null;
   const lightHud = createLightHud({ hud, lightView, getFocusTarget: () => focusTarget });
@@ -77,6 +77,7 @@ function setup({ autoOpen = true, focusCfg = PLANETS[2] } = {}) {
     advanceSimTime: (days) => { simTime += days; },
     getSetSimTimeCalls: () => setSimTimeCalls,
     getLightViewUpdates: () => lightViewUpdates,
+    isPaused: () => paused,
     pressKey: (code) => {
       for (const fn of globalHandlers.keydown || []) fn({ code, target: null });
     },
@@ -223,6 +224,18 @@ test("面板关闭再打开保留进度，只有重置按钮或 R 键将光球�
   assert.equal(lightHud.getLightSec(), 0, "R 键应绑定同一个重置操作");
   assert.equal(getSimTime(), beforeKeyReset);
   assert.equal(getSetSimTimeCalls(), timeWrites);
+});
+
+test("重新打开面板保留用户的暂停状态，只有首次打开解除暂停", () => {
+  const { nodes, pressKey, isPaused } = setup({ autoOpen: false });
+  const toggle = () => nodes.get("lightToggle").handlers.click[0]({ stopPropagation() {} });
+  toggle();
+  assert.equal(isPaused(), false, "首次打开应开始播放");
+  pressKey("KeyP");
+  assert.equal(isPaused(), true, "P 键应暂停");
+  toggle();   // 关闭
+  toggle();   // 重开
+  assert.equal(isPaused(), true, "重开不应擅自解除用户的暂停");
 });
 
 test("光球包裹观察点时不显示额外提示", () => {
