@@ -11,7 +11,7 @@ import {
   PULSE_FALLBACK_SEC, MAX_PULSES,
 } from "./config.js";
 import { SUN_CFG, PLANETS } from "./bodies.js";
-import { orbitalPosition } from "./orbit-math.js";
+import { barycenterCorrectedPosition } from "./orbit-math.js";
 
 /* ---------- 统一时间 ---------- */
 // rateSec：每真实秒推进多少模拟秒；simDays 单位为「天」。
@@ -139,9 +139,10 @@ const _v = {
 // light-hud 每帧用当前 simTime 调用：标尺刻度与 light-view 光线终点
 // （同样按当前 simTime 定位行星）因此始终一致，高倍率下行星光程内
 // 位移也不会造成「已越过 n/8」与视觉脱节。
+// 位置与渲染同源：地球用质心修正后的位置（JPL 根数是地月质心）。
 export function lightArrivals(days) {
   return PLANETS.map((cfg, index) => {
-    orbitalPosition(cfg, days, _v);
+    barycenterCorrectedPosition(cfg, days, _v);
     const distance = Math.hypot(_v.x, _v.y, _v.z);
     return { index, name: cfg.name, distance, seconds: lightTimeSeconds(distance) };
   });

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { createLightView } from "../assets/solar/light-view.js";
 import { UNITS_PER_LIGHT_SEC } from "../assets/solar/config.js";
 import { PLANETS } from "../assets/solar/bodies.js";
-import { orbitalPosition } from "../assets/solar/orbit-math.js";
+import { barycenterCorrectedPosition } from "../assets/solar/orbit-math.js";
 
 // update() 只读这两个视口量；Node 下给固定值即可
 globalThis.window = { innerHeight: 1080, devicePixelRatio: 1 };
@@ -30,7 +30,7 @@ function setup() {
 // 相机到聚焦的「太阳→地球」线段的最近距离：纯几何量，独立于被测实现
 function nearestRayDistance(camera, simTime) {
   const cam = camera.position;
-  const p = orbitalPosition(PLANETS[2], simTime, new THREE.Vector3());
+  const p = barycenterCorrectedPosition(PLANETS[2], simTime, new THREE.Vector3());
   const len = p.length();
   const t = Math.min(len, Math.max(0, cam.dot(p) / len));
   return p.clone().multiplyScalar(t / len).sub(cam).length();
@@ -49,7 +49,7 @@ test("八条光线共享同一份亮点缓冲，drawRange 初始覆盖全缓冲"
 test("drawRange 按聚焦光线长度 / 抽稀步长收敛，与光球半径无关", () => {
   const { view, geo } = setup();
   const earthLength = t => {
-    const p = orbitalPosition(PLANETS[2], t, out());
+    const p = barycenterCorrectedPosition(PLANETS[2], t, out());
     return Math.hypot(p.x, p.y, p.z);
   };
   const expected = (_lightSec, t) => {
@@ -96,7 +96,7 @@ test("亮点与光球解耦：光球未到达也有完整光子流，并随 simT
   const { view, camera, beads, geo } = setup();
   const simTime = 0;
   const earth = PLANETS.find(p => p.name === "地球");
-  const p = orbitalPosition(earth, simTime, new THREE.Vector3());
+  const p = barycenterCorrectedPosition(earth, simTime, new THREE.Vector3());
   camera.position.copy(p).add(new THREE.Vector3(earth.radius * 3, 0, 0));
   const u = beads[PLANETS.indexOf(earth)].material.uniforms;
 
@@ -153,7 +153,7 @@ test("全景视距下亮点按整数光秒抽稀，屏幕间距始终 ≥ 12px�
 test("贴近行星时步长回到 1：仍是逐颗的 1 光秒亮点", () => {
   const simTime = 0;
   const earth = PLANETS.find(p => p.name === "地球");
-  const p = orbitalPosition(earth, simTime, new THREE.Vector3());
+  const p = barycenterCorrectedPosition(earth, simTime, new THREE.Vector3());
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(48, 1, 1e-6, 6000);
   camera.position.copy(p).add(new THREE.Vector3(earth.radius * 3, 0, 0));
@@ -167,7 +167,7 @@ test("八条光线始终完整连接行星，只有聚焦行星显示光秒亮�
   const simTime = 123.4;
   view.update(900, simTime);
   rays.forEach((ray, i) => {
-    const p = orbitalPosition(PLANETS[i], simTime, out());
+    const p = barycenterCorrectedPosition(PLANETS[i], simTime, out());
     assert.equal("uFront" in ray.material.uniforms, false, "光线不应再按波前裁断");
     assert.ok(!/discard|uFront/.test(ray.material.fragmentShader));
     // 光线顶点存「世界坐标 − 相机位置」，加回 line.position 应还原行星位置
@@ -181,7 +181,7 @@ test("八条光线始终完整连接行星，只有聚焦行星显示光秒亮�
       && Math.abs(arr[2] + lp.z) < 1e-4, "起点应是太阳（世界原点）");
     assert.equal(beads[i].visible, i === 2);
   });
-  const earth = orbitalPosition(PLANETS[2], simTime, out());
+  const earth = barycenterCorrectedPosition(PLANETS[2], simTime, out());
   const len = Math.hypot(earth.x, earth.y, earth.z);
   assert.ok(Math.abs(beads[2].material.uniforms.uRayLen.value - len) < 1e-9);
   assert.equal("uFront" in beads[2].material.uniforms, false, "亮点不应再受光球波前裁断");
@@ -190,7 +190,7 @@ test("八条光线始终完整连接行星，只有聚焦行星显示光秒亮�
 test("光线顶点是相机相对小量：贴近行星时端精度不被 float32 量化掉", () => {
   const simTime = 0;
   const neptune = PLANETS[PLANETS.length - 1];
-  const p = orbitalPosition(neptune, simTime, out());
+  const p = barycenterCorrectedPosition(neptune, simTime, out());
 
   // 相机贴到海王星旁边（1.05 倍半径），光线终点应只剩 ~1e-3 的相机距离
   const R = neptune.radius * 1.05;
@@ -215,7 +215,7 @@ test("光线顶点是相机相对小量：贴近行星时端精度不被 float32
 test("亮点锚点是相机相对小量，且还原出的世界位置落在光线上", () => {
   const simTime = 0;
   const neptune = PLANETS[PLANETS.length - 1];
-  const p = orbitalPosition(neptune, simTime, new THREE.Vector3());
+  const p = barycenterCorrectedPosition(neptune, simTime, new THREE.Vector3());
   const camDist = neptune.radius * 1.05;
   const cam = p.clone().add(new THREE.Vector3(camDist, 0, 0));
   const scene = new THREE.Scene();

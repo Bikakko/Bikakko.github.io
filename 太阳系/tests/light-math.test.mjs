@@ -18,7 +18,7 @@ import {
   PULSE_INTERVAL_LIGHT_SEC, MAX_PULSES, PULSE_FALLBACK_SEC,
 } from "../assets/solar/config.js";
 import { SUN_CFG, PLANETS } from "../assets/solar/bodies.js";
-import { orbitalPosition } from "../assets/solar/orbit-math.js";
+import { orbitalPosition, barycenterCorrectedPosition } from "../assets/solar/orbit-math.js";
 
 const close = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
 const out = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } });
@@ -48,7 +48,7 @@ test("八颗行星在 J2000 的光行时（用瞬时距离，非平均半长轴�
     assert.equal(got[i].index, i);
     assert.equal(got[i].name, PLANETS[i].name);
     assert.ok(close(got[i].seconds, EXPECTED[i], 1), `${got[i].name} 光行时`);
-    const p = orbitalPosition(PLANETS[i], 0, out());
+    const p = barycenterCorrectedPosition(PLANETS[i], 0, out());
     assert.ok(close(got[i].distance, Math.hypot(p.x, p.y, p.z), 1e-9));
     assert.ok(close(got[i].seconds, got[i].distance / UNITS_PER_LIGHT_SEC, 1e-9));
   }

@@ -13,7 +13,7 @@
    ============================================================ */
 import * as THREE from "three";
 import { PLANETS } from "./bodies.js";
-import { orbitalPosition } from "./orbit-math.js";
+import { barycenterCorrectedPosition } from "./orbit-math.js";
 import { frontRadius } from "./light-math.js";
 import { UNITS_PER_LIGHT_SEC, SECONDS_PER_DAY } from "./config.js";
 import {
@@ -263,7 +263,8 @@ export function createLightView(scene, camera) {
     let nearDist = Infinity;
     for (let i = 0; i < rays.length; i++) {
       const r = rays[i];
-      orbitalPosition(r.cfg, simTime, r.pos);
+      // 与渲染位置同源：地球是质心修正后的位置，光线终点落在可见球体上
+      barycenterCorrectedPosition(r.cfg, simTime, r.pos);
       r.rayLen = r.pos.length();
       r.dir.copy(r.pos).divideScalar(r.rayLen);
 
