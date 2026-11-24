@@ -194,7 +194,10 @@ export function civilToUtcMs({ year, month = 1, day = 1, hour = 0, minute = 0, s
     let ms = wall - ianaOffsetMinutes(wall, zone) * 60000;
     return wall - ianaOffsetMinutes(ms, zone) * 60000;
   }
-  return new Date(year, month - 1, day, hour, minute, second).getTime();
+  // 系统时区解释；本地 Date 构造同样把 0–99 映射到 1900+，需显式 setFullYear
+  const d = new Date(2000, month - 1, day, hour, minute, second);
+  d.setFullYear(year);
+  return d.getTime();
 }
 
 export function formatOffset(minutes) {
@@ -231,6 +234,11 @@ export function parseLocalInput(text) {
   };
   if (parts.month < 1 || parts.month > 12 || parts.day < 1 || parts.day > 31) return null;
   if (parts.hour > 23 || parts.minute > 59 || parts.second > 59) return null;
+  // 按月校验天数（含闰年二月），否则 2 月 31 日会被 Date 静默进位到 3 月
+  const y = parts.year;
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][parts.month - 1];
+  if (parts.day > dim) return null;
   return parts;
 }
 

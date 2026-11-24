@@ -67,6 +67,25 @@ test("时区：固定偏移与系统本地都能往返，datetime 控件字符�
   assert.equal(parseLocalInput("垃圾"), null);
 });
 
+test("非法日期被拒绝：2 月 31 日、非闰年 2 月 29 日；闰年规则含整百年", () => {
+  assert.equal(parseLocalInput("2026-02-31T00:00"), null);
+  assert.equal(parseLocalInput("2026-04-31T00:00"), null);
+  assert.equal(parseLocalInput("2026-02-29T00:00"), null);   // 2026 非闰年
+  assert.ok(parseLocalInput("2024-02-29T00:00"));
+  assert.ok(parseLocalInput("2000-02-29T00:00"));            // 400 整除是闰年
+  assert.ok(parseLocalInput("0000-02-29T00:00"));            // 公元 0 年是闰年
+  assert.equal(parseLocalInput("0100-02-29T00:00"), null);   // 100 整除非 400 不是
+});
+
+test("公元 0–99 年不被 Date 静默映射到 1900+（固定偏移与系统时区两分支）", () => {
+  const parts = parseLocalInput("0050-06-15T12:00");
+  assert.ok(parts);
+  assert.equal(new Date(civilToUtcMs(parts, 0)).getUTCFullYear(), 50);
+  assert.equal(new Date(civilToUtcMs(parts, 480)).getUTCFullYear(), 50);
+  // 系统时区分支用本地 getter 核对，测试与运行机器时区无关
+  assert.equal(new Date(civilToUtcMs(parts, null)).getFullYear(), 50);
+});
+
 test("适用区间提示：1800–2050 内区分精确/拟合，之外明确降级", () => {
   assert.equal(accuracyNote(Date.UTC(2026, 0, 1)).level, "exact");
   assert.equal(accuracyNote(Date.UTC(1900, 0, 1)).level, "approx");
