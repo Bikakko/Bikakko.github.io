@@ -404,7 +404,7 @@ export function createSpace(scene, renderer) {
   sunLight.position.set(0, 0, 0);
   scene.add(sunLight);
 
-  // 极弱环境光，避免行星背光面全黑
+  // 极弱环境光：只作用于标准材质（月球），行星自定义 shader 不读场景光
   scene.add(new THREE.AmbientLight(0x38456a, 1.15));
 
   // 太阳的屏幕空间指示点：真实半径在全景下不足 0.1px，属于 UI 层
@@ -433,7 +433,7 @@ export function createSpace(scene, renderer) {
     mesh.userData = cfg;
     group.add(mesh);
 
-    // 土星环：数据/缝隙位置来自 saturn.js，构建器只做通用环面
+    // 土星环：几何/缝隙数据在 bodies.js 的 cfg.ring，τ(r) 剖面在 ring-profile.js
     let ring = null;
     if (cfg.ring) {
       ring = buildRing(cfg);

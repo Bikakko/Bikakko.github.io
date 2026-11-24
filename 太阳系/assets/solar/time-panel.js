@@ -344,9 +344,11 @@ export function createTimePanel({ hud }) {
     }
   }
 
-  // 每帧调用，内部限到 4Hz：日出日落要解几十次开普勒，不必逐帧重算
+  // 每帧调用，内部限到 4Hz：日出日落要解几十次开普勒，不必逐帧重算。
+  // 面板收起时完全不跑；重新打开由 setPanelOpen 立即 refresh 一次。
   let acc = 0;
   function tick(dt) {
+    if (!panelOpen) return;
     acc += dt;
     if (acc < 0.25) return;
     acc = 0;
