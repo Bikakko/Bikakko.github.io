@@ -185,20 +185,17 @@ function animate() {
 renderer.compile(scene, camera);
 animate();
 
+// 首帧已在上面的 animate() 里同步渲染完，遮罩立即淡出。
+// 不挂 rAF：后台标签/隐藏面板里 rAF 停摆，刷新会永远卡在 GENERATING。
+const ld = document.getElementById("loader");
 if (qStatic) {
-  // 静态/截图模式：立刻移除遮罩，不等 rAF 与 1s 淡出
-  const ld = document.getElementById("loader");
   ld.style.transition = "none";
   ld.style.display = "none";
-  document.getElementById("hud").classList.add("on");
-  document.getElementById("tip").classList.add("on");
+} else {
+  ld.classList.add("done");
 }
-
-requestAnimationFrame(() => {
-  document.getElementById("loader").classList.add("done");
-  document.getElementById("hud").classList.add("on");
-  document.getElementById("tip").classList.add("on");
-});
+document.getElementById("hud").classList.add("on");
+document.getElementById("tip").classList.add("on");
 
 // 右下角操作说明：默认折叠成一个小抽屉，点击把手切换展开 / 收起
 const tipEl = document.getElementById("tip");

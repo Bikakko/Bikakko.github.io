@@ -632,6 +632,19 @@
 }
 </script>
 
+<script>
+  // 模块图加载失败（如浏览器启发式缓存混用新旧模块）时不让遮罩
+  // 永远卡在 GENERATING：给出强制刷新提示。只接管文案仍是初始值的
+  // 遮罩，WebGL 失败等更具体的提示不被覆盖。
+  addEventListener("error", () => {
+    const ld = document.getElementById("loader");
+    if (ld && ld.textContent === "GENERATING") {
+      ld.textContent = "加载失败：请强制刷新（Ctrl+Shift+R）";
+      ld.style.letterSpacing = "0.1em";
+    }
+  }, true);
+</script>
+
 <script type="module" src="./assets/solar/main.js"></script>
 </body>
 </html>
