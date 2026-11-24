@@ -112,7 +112,8 @@ const _baryV = {
   set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
 };
 
-// 太阳系质心相对日心的偏移（世界单位）：−Σ mᵢrᵢ / (M☉ + Σmᵢ)。
+// 太阳系质心相对日心的偏移（世界单位）：+Σ mᵢr / (M☉ + Σmᵢ)。
+// 质心偏向质量集中的一侧（木星主导）；负号那是太阳相对质心的位置。
 // 地球一项用 JPL 的地月质心位置配地月合计质量，等价于地球+月球分开求和；
 // 其余行星的卫星质量占比 ≤4e-7，对质心的影响远小于显示精度，忽略。
 export function solarSystemBarycenter(days, out) {
@@ -123,6 +124,6 @@ export function solarSystemBarycenter(days, out) {
     mx += m * _baryV.x; my += m * _baryV.y; mz += m * _baryV.z;
     mSum += m;
   }
-  const k = -1 / (1 + mSum);
+  const k = 1 / (1 + mSum);
   return out.set(mx * k, my * k, mz * k);
 }

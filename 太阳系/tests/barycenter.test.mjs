@@ -17,7 +17,7 @@ test("质量比齐全且量级正确：巨行星主导，合计约 0.00136", () 
   assert.ok(jupiter.sunMassRatio > sum * 0.6, "木星应占行星总质量六成以上");
 });
 
-test("质心 = −Σmᵢrᵢ/(M☉+Σmᵢ)，与逐项独立求和一致", () => {
+test("质心 = +Σmᵢrᵢ/(M☉+Σmᵢ)，与逐项独立求和一致", () => {
   for (const days of [0, 3000, 9824, -20000]) {
     let mx = 0, my = 0, mz = 0, mSum = 0;
     for (const cfg of PLANETS) {
@@ -28,14 +28,14 @@ test("质心 = −Σmᵢrᵢ/(M☉+Σmᵢ)，与逐项独立求和一致", () =>
       mSum += cfg.sunMassRatio;
     }
     const got = solarSystemBarycenter(days, out());
-    const k = -1 / (1 + mSum);
+    const k = 1 / (1 + mSum);
     assert.ok(Math.abs(got.x - mx * k) < 1e-12);
     assert.ok(Math.abs(got.y - my * k) < 1e-12);
     assert.ok(Math.abs(got.z - mz * k) < 1e-12);
   }
 });
 
-test("质心偏移始终在 2.2 个太阳半径内，J2000 实测 1.65 个半径且背向木星", () => {
+test("质心偏移始终在 2.2 个太阳半径内，J2000 实测 1.65 个半径且偏向木星", () => {
   for (let d = -36525; d <= 36525; d += 400) {
     const r = len(solarSystemBarycenter(d, out())) / SUN_CFG.radius;
     assert.ok(r < 2.2, `d=${d} 偏移 ${r} R☉ 超出理论上限`);
@@ -46,6 +46,6 @@ test("质心偏移始终在 2.2 个太阳半径内，J2000 实测 1.65 个半径
   // + 海 0.00155@304° ≈ 0.0075 AU ≈ 1.6 R☉（J2000 质心在日面外）
   assert.ok(r0 > 1.0 && r0 < 2.0, `J2000 偏移 ${r0} R☉ 应约 1.6 个半径`);
   const jup = orbitalPosition(PLANETS.find(p => p.name === "木星"), 0, out());
-  assert.ok(ssb.x * jup.x + ssb.y * jup.y + ssb.z * jup.z < 0,
-    "质心应在日心的木星反方向一侧");
+  assert.ok(ssb.x * jup.x + ssb.y * jup.y + ssb.z * jup.z > 0,
+    "质心应偏向质量集中的一侧：与木星同向");
 });
