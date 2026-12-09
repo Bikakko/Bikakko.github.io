@@ -68,20 +68,30 @@ test("负时间按周期回绕，周期为 0 或非有限时间返回原点", ()
   assert.deepEqual([bad.x, bad.y, bad.z], [0, 0, 0]);
 });
 
-test("月球平均要素随时间进动，距离始终在近/远地点之间", () => {
-  const aKm = MOON_CFG.aAU * KM_PER_AU;
+test("月球位置走截断 ELP：距离在真实近/远地点之间，且随时间进动", () => {
+  // cfg.ephemeris 让 orbitalPosition 派发到 moon-ephemeris.js。
+  // 真实地月距离 356,400–406,700 km，比平均要素椭圆的 363,296–405,504 km 宽。
+  assert.equal(MOON_CFG.ephemeris, "elp2000-truncated");
   for (const days of [0, 365.25, 36525, 73050]) {
     const p = orbitalPosition(MOON_CFG, days, out());
     const rKm = Math.hypot(p.x, p.y, p.z) / (AU_UNIT / KM_PER_AU);
     assert.ok(Number.isFinite(rKm), `t=${days} 有限`);
-    assert.ok(rKm >= aKm * (1 - MOON_CFG.e) - 1, `t=${days} 不小于近地点`);
-    assert.ok(rKm <= aKm * (1 + MOON_CFG.e) + 1, `t=${days} 不大于远地点`);
+    assert.ok(rKm > 356000 && rKm < 407000, `t=${days} 地月距离 ${rKm} km`);
   }
 
-  // 交点/近地点进动会让同一偏近点角在不同世纪落在不同位置
+  // 平均要素只留给派生量：轨道线采样仍按开普勒椭圆走，不受 ephemeris 影响
   const p0 = orbitalPosition(MOON_CFG, 0, out());
   const p100 = orbitalPosition(MOON_CFG, 36525, out());
   assert.ok(Math.hypot(p0.x - p100.x, p0.y - p100.y, p0.z - p100.z) > 0);
+});
+
+test("月球平均要素保留给派生量：平均距离、近/远地点、质心偏移", () => {
+  const aKm = MOON_CFG.aAU * KM_PER_AU;
+  assert.ok(close(aKm, 384400, 1), `月球平均距离 ${aKm}`);
+  assert.ok(close(aKm * (1 - MOON_CFG.e), 363300, 100), "近地点");
+  assert.ok(close(aKm * (1 + MOON_CFG.e), 405500, 100), "远地点");
+  assert.ok(close(aKm * MOON_CFG.massRatio, 4670.7, 2), "地月质心偏移");
+  assert.equal(MOON_CFG.frame, "of-date", "平均要素是分点 of-date 口径");
 });
 
 test("偏近点角采样与椭圆半径一致", () => {

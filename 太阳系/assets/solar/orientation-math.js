@@ -1,10 +1,15 @@
 /* ============================================================
    自转/极轴数学（无 three 依赖，可在 Node 直接测试）
-   - IAU 极轴：赤道 J2000 的 RA/Dec（含每世纪线性项）
+   - IAU 极轴：赤道 J2000 的 RA/Dec（含每世纪线性项 + 可选周期项）
    - 自转角 W：W0 + Ẇ·d + Ẅ·d² + Σ Aᵢ·sin(Mᵢ0 + Ṁᵢ·d)
    - 世界坐标约定：黄道 (x, y, z) → (x, z, -y)
+
+   周期项（pck00011 的 NUT_PREC_RA/DEC/PM）目前只有水星与月球有：
+   水星是 3:2 共振的物理天平动，月球是光学天平动（幅度达 3.9°）——
+   pck 原文规定 RA 与 W 用 sin、DEC 用 cos。
    ============================================================ */
 import { DEG } from "./config.js";
+import { eclipticOfDateToJ2000 } from "./ecliptic-precession.js";
 
 // J2000 黄赤交角（IAU 2006/1980 常用值）
 const ECLIPTIC_OBLIQUITY_DEG = 23.4392911;
@@ -45,11 +50,27 @@ export function angularSeparationDeg(a, b) {
   return Math.acos(c) / DEG;
 }
 
-// 极轴在给定时刻的黄道坐标（线性岁差项；行星/月球的高阶章动未建模）
-export function poleAt(cfg, days) {
+/* 极轴在给定时刻的赤经/赤纬（度）：线性岁差项 + IAU 周期项。
+   周期项按各自周期对 days 取模 —— sin/cos 以 360° 为周期，取模在数学上
+   与用完整 days 精确等价，同时避免极大 simTime 乘速率后丢精度。 */
+function poleAnglesAt(cfg, days) {
   const T = days / 36525;
-  const ra = cfg.pole.raDeg + (cfg.pole.raRatePerCentury || 0) * T;
-  const dec = cfg.pole.decDeg + (cfg.pole.decRatePerCentury || 0) * T;
+  let ra = cfg.pole.raDeg + (cfg.pole.raRatePerCentury || 0) * T;
+  let dec = cfg.pole.decDeg + (cfg.pole.decRatePerCentury || 0) * T;
+  for (const t of cfg.pole.periodicDeg || []) {
+    const p = 360 / Math.abs(t.rateDegPerDay);
+    let td = days % p;
+    if (td < 0) td += p;
+    const th = (t.phaseDeg + t.rateDegPerDay * td) * DEG;
+    ra += t.raAmpDeg * Math.sin(th);    // pck：RA 用 sin
+    dec += t.decAmpDeg * Math.cos(th);  // pck：DEC 用 cos
+  }
+  return { ra, dec };
+}
+
+// 极轴在给定时刻的黄道坐标（含 IAU 周期项；太阳/行星在 pck 中周期项全为 0）
+export function poleAt(cfg, days) {
+  const { ra, dec } = poleAnglesAt(cfg, days);
   return equatorialToEcliptic(ra, dec);
 }
 
@@ -57,8 +78,7 @@ export function poleAt(cfg, days) {
    W 角就是从这个向量沿本体赤道向东量到本初子午线的。地球的 δ₀ ≈ 90°，
    k × p 退化成一个数值噪声方向，必须由 α₀ 直接构造而不能取叉积。 */
 export function nodeAt(cfg, days) {
-  const T = days / 36525;
-  const ra = cfg.pole.raDeg + (cfg.pole.raRatePerCentury || 0) * T;
+  const { ra } = poleAnglesAt(cfg, days);
   return equatorialToEcliptic(ra + 90, 0);
 }
 
@@ -88,19 +108,20 @@ export function spinAngleRad(spin, days) {
   return (((deg % 360) + 360) % 360) * DEG;
 }
 
-// 自转轴（角速度方向）与轨道法线的夹角。
+// 自转轴（角速度方向）与轨道法线的夹角（瞬时值，含 IAU 周期项）。
 // IAU 极轴的 W 速率为负时，角速度指向极轴反向；这样金星/天王星的逆行自动成立。
 export function axisObliquityDeg(cfg, days = 0) {
   const T = days / 36525;
-  const pole = equatorialToEcliptic(
-    cfg.pole.raDeg + (cfg.pole.raRatePerCentury || 0) * T,
-    cfg.pole.decDeg + (cfg.pole.decRatePerCentury || 0) * T,
-  );
+  const pole = poleAt(cfg, days);
   const sign = cfg.spin.wRateDegPerDay < 0 ? -1 : 1;
   const axis = { x: pole.x * sign, y: pole.y * sign, z: pole.z * sign };
   // 轨道法线同样按当前历元外推，与 orbit-math.elementsAt 保持一致
   const r = cfg.rates || {};
   const incDeg = cfg.incDeg + (r.incDegPerCentury || 0) * T;
   const nodeDeg = cfg.nodeDeg + (r.nodeDegPerCentury || 0) * T;
-  return angularSeparationDeg(axis, orbitNormalEcliptic(incDeg, nodeDeg));
+  let normal = orbitNormalEcliptic(incDeg, nodeDeg);
+  // 月球的平均要素（Ω、ϖ）是「分点 of date」口径，而极轴是 J2000 口径：
+  // 不先把轨道法线换到 J2000 黄道，夹角会带着岁差一起漂（每世纪约 1.4°）。
+  if (cfg.frame === "of-date") normal = eclipticOfDateToJ2000(normal, T);
+  return angularSeparationDeg(axis, normal);
 }

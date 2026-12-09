@@ -94,11 +94,50 @@ test("自转角：周期项确实生效，量级符合 IAU BODY199 天平动", (
   assert.ok(close(at0 / DEG, want, 1e-9), `J2000 周期项 ${at0 / DEG} vs ${want}`);
 });
 
-test("自转角：非水星天体的 pck 周期项为空，行为与旧实现完全一致", () => {
+test("自转角：只有水星与月球带 pck 周期项，其余天体为空", () => {
   for (const cfg of [SUN_CFG, MOON_CFG, ...PLANETS]) {
-    if (cfg.name === "水星") continue;
-    assert.equal(cfg.spin.periodicDeg, undefined, `${cfg.name} 不应带周期项`);
+    const has = cfg.spin.periodicDeg !== undefined;
+    assert.equal(has, cfg.name === "水星" || cfg.name === "月球", `${cfg.name} W 周期项`);
+    // 极轴周期项（NUT_PREC_RA/DEC）目前只有月球有
+    assert.equal(cfg.pole.periodicDeg !== undefined, cfg.name === "月球",
+      `${cfg.name} 极轴周期项`);
   }
+});
+
+test("月球极轴与自转角补齐 pck00011 BODY301 周期项（光学天平动）", () => {
+  // RA 用 sin、DEC 用 cos；主项幅度 −3.8787° / 1.5419° / 3.5610°
+  assert.equal(MOON_CFG.pole.periodicDeg.length, 13);
+  assert.equal(MOON_CFG.spin.periodicDeg.length, 13);
+
+  const bare = {
+    ...MOON_CFG,
+    pole: { ...MOON_CFG.pole, periodicDeg: undefined },
+    spin: { ...MOON_CFG.spin, periodicDeg: undefined },
+  };
+  const wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d));
+  let maxPole = 0, maxSpin = 0;
+  // 扫一个交点退行周期（18.61 年）的一半，天平动幅度应达到主项量级
+  for (let d = 0; d <= 3400; d += 5) {
+    const a = poleAt(MOON_CFG, d), b = poleAt(bare, d);
+    maxPole = Math.max(maxPole, angularSeparationDeg(a, b));
+    maxSpin = Math.max(maxSpin, Math.abs(wrap(spinAngleRad(MOON_CFG.spin, d)
+      - spinAngleRad(bare.spin, d))) / DEG);
+  }
+  assert.ok(maxPole > 1.2 && maxPole < 4.2, `极轴天平动峰值 ${maxPole}°`);
+  assert.ok(maxSpin > 2.5 && maxSpin < 3.7, `W 天平动峰值 ${maxSpin}°`);
+
+  // J2000 时刻：逐项手算验证 RA 用 sin、DEC 用 cos
+  const T = 0;
+  let ra = MOON_CFG.pole.raDeg, dec = MOON_CFG.pole.decDeg;
+  for (const t of MOON_CFG.pole.periodicDeg) {
+    const th = (t.phaseDeg + t.rateDegPerDay * T) * DEG;
+    ra += t.raAmpDeg * Math.sin(th);
+    dec += t.decAmpDeg * Math.cos(th);
+  }
+  const want = equatorialToEcliptic(ra, dec);
+  const got = poleAt(MOON_CFG, 0);
+  assert.ok(close(got.x, want.x, 1e-12) && close(got.y, want.y, 1e-12)
+    && close(got.z, want.z, 1e-12), "J2000 极轴应等于逐项手算结果");
 });
 
 test("极轴：所有天体在 J2000 与百年后都是单位向量", () => {

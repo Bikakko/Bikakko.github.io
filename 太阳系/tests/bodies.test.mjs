@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PLANETS, SUN_CFG, MOON_CFG, SATURN_CFG, ringGap } from "../assets/solar/bodies.js";
-import { axisObliquityDeg } from "../assets/solar/orientation-math.js";
+import { axisObliquityDeg, equatorialToEcliptic, angularSeparationDeg, poleAt } from "../assets/solar/orientation-math.js";
 import { orbitalPosition } from "../assets/solar/orbit-math.js";
 
 const KM_PER_AU = 149597870.7;
@@ -128,7 +128,18 @@ test("IAU 极轴相对轨道面的倾角与资料一致", () => {
     assert.ok(close(got, EXPECTED[cfg.name].obliquity, 0.01), `${cfg.name} 转轴倾角 ${got}`);
   }
   assert.ok(close(axisObliquityDeg(SUN_CFG), 7.252, 0.01), "太阳相对黄道倾角");
-  assert.ok(close(axisObliquityDeg(MOON_CFG), 5.159, 0.01), "月球平均转轴倾角");
+  // 月球极轴带光学天平动：真极轴绕黄极画一个半角约 1.54° 的锥（18.61 年一周），
+  // Cassini 定律使它与轨道法线的夹角几乎恒定在 6.68° 附近。
+  // IAU 极轴的**线性项**是进动锥的锥心而不是真实自转轴，不能拿来比倾角。
+  const bare = { ...MOON_CFG, pole: { ...MOON_CFG.pole, periodicDeg: undefined } };
+  const eclPole = equatorialToEcliptic(270, 90 - 23.4392911);
+  assert.ok(close(angularSeparationDeg(poleAt(bare, 0), eclPole), 0.0216, 1e-3),
+    "线性项极轴应几乎落在黄极上（进动锥锥心）");
+  for (const days of [0, 900, 3652.5, 9131.25, 36525]) {
+    const got = axisObliquityDeg(MOON_CFG, days);
+    assert.ok(got > 6.5 && got < 6.9, `月球瞬时倾角 ${got}（t=${days}）应稳定在 6.68° 附近`);
+  }
+  assert.ok(close(MOON_CFG.obliquityDeg, 6.68, 1e-9));
   assert.equal(MOON_CFG.obliquityMaxDeg, 6.68);
 });
 

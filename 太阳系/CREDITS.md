@@ -28,11 +28,17 @@ Saturn ring tau(r): Voyager 1 RSS X-band occultation (1980-11-13), PDS VG_2803
 ## 天体物理参数（assets/solar/bodies.js）
 
 - 轨道：JPL SSD Approximate Positions of the Planets, Table 1（J2000 要素 + 每世纪速率）
+- 月球位置：截断 ELP2000-82（Chapront-Touzé & Chapront 1983），按 Jean Meeus
+  《Astronomical Algorithms》第 2 版第 47 章的表 47.A / 47.B（各 60 项）实现，
+  见 `assets/solar/moon-ephemeris.js`；参考系转换用 IAU 1976 岁差
+  （`assets/solar/ecliptic-precession.js`）。系数表与 astropy 5.3.4
+  `coordinates/orbital_elements.py`（BSD-3-Clause）逐项核对一致。
 - 平均半径 / 卫星数：NSSDCA Planetary Fact Sheets（卫星数为 2026-11 JPL 快照）；
   水星平均半径改用 IAU 2015 / JPL SSD Planetary Physical Parameters 的 2439.4 km
 - 自转 / 极轴：IAU WGCCRE 2015 / NAIF pck00011.tpc
   （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
-  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（目前只有水星非零）
+  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（水星、月球非零），
+  极轴周期项取 `BODY*_NUT_PREC_RA/DEC`（目前只有月球非零，角度用 `BODY3_NUT_PREC_ANGLES`）
 - 形状（赤道/极半径）：NAIF pck00011.tpc 三轴 RADII
 - 太阳临边昏暗：Neckel & Labs 1994, Solar Physics 153, 91（可见光 550 nm 多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
 - 太阳较差自转：Snodgrass & Ulrich 1990, ApJ 351, 309（光球恒星自转 ω(φ)=14.713−2.396sin²φ−1.787sin⁴φ °/天）

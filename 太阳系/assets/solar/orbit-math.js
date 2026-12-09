@@ -1,12 +1,15 @@
 /* ============================================================
    轨道数学（无 three 依赖，可在 Node 直接测试）
-   - 行星与月球：JPL SSD Table 1 的 J2000 要素 + 每世纪线性速率
+   - 行星：JPL SSD Table 1 的 J2000 要素 + 每世纪线性速率
      （有效区间 1800–2050；不含 Table 2b 的 b/c/s/f 附加项）
+   - 月球：cfg.ephemeris 标记后改走截断 ELP2000-82（moon-ephemeris.js），
+     平均要素仅保留给派生量（平均距离、倾角、质量比等）使用
    - 无速率的简化轨道：固定恒星周期
    - 输出为 three.js 的 Y-up 世界坐标：黄道 (x, y, z) → (x, z, -y)
    ============================================================ */
 import { AU_UNIT, TAU, DEG } from "./config.js";
 import { PLANETS } from "./bodies.js";
+import { moonGeocentricPosition } from "./moon-ephemeris.js";
 
 export function solveKepler(M, e) {
   const m = ((M % TAU) + TAU) % TAU;
@@ -58,7 +61,9 @@ function orbitalPointFromAngles(aAU, e, incRad, nodeRad, varpiRad, E, out) {
   );
 }
 
-// 轨道线采样用：给定偏近点角与历元
+// 轨道线采样用：给定偏近点角与历元。
+// 注意：这条路径永远是「平均开普勒椭圆」，不看 cfg.ephemeris —— 轨道线画的是
+// 参考椭圆。月球若要画轨道线，不能用它（真实月球会偏离平均椭圆达 2.5°）。
 export function orbitalPointAtE(cfg, E, out, T = 0) {
   const el = elementsAt(cfg, T);
   return orbitalPointFromAngles(
@@ -86,6 +91,11 @@ export function barycenterCorrectedPosition(cfg, days, out) {
 // 给定距 J2000 的天数，返回世界坐标
 export function orbitalPosition(cfg, days, out) {
   if (!(cfg.orbitDays > 0) || !Number.isFinite(days)) return out.set(0, 0, 0);
+
+  // 月球不是二体问题：平均要素 + 开普勒椭圆会差出 16,000 km / 2.5°。
+  // cfg.ephemeris 标记的天体改走各自的星历模型（见 moon-ephemeris.js），
+  // 位置口径仍是「相对母天体」，因此地月质心修正与每帧定位都能直接复用。
+  if (cfg.ephemeris) return moonGeocentricPosition(days, out);
 
   const T = days / 36525;
   const el = elementsAt(cfg, T);

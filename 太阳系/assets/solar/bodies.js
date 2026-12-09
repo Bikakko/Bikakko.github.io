@@ -11,7 +11,8 @@
      水星平均半径改用 IAU 2015 / JPL SSD 物理参数表的 2439.4 km（见水星段注释）
    - 自转：IAU WGCCRE 2015 / NAIF pck00011.tpc
      （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
-     W 的周期项（NUT_PREC_PM）目前只有水星有，其余天体 pck 中全为 0
+     W 的周期项（NUT_PREC_PM）只有水星与月球有，其余天体 pck 中全为 0；
+     极轴的周期项（NUT_PREC_RA/DEC）目前只有月球有
    - 形状：NAIF pck00011.tpc 三轴 RADII（赤道/极半径）。
      radiusKm 保持事实表平均半径（测试/信息卡口径不变）；扁球体带 shape，
      几何用赤道半径 + scale.y 压扁；太阳/金星/月球在 pck 中为球体，无 shape。
@@ -161,14 +162,22 @@ const VENUS = defineBody({
 
 /* ============================================================
    月球
-   1,737.4 km；a 384,400 km，e 0.0549，i 5.145°
+   1,737.4 km；潮汐锁定，恒星自转 655.72 h
+
+   位置：走截断 ELP2000-82（moon-ephemeris.js，Meeus 第 47 章表 47.A/B
+   各 60 项）。月球不是二体问题，只用平均要素会差出 16,000 km / 2.5°。
+   下面的平均要素（of-date 口径）仅保留给派生量用：平均距离、倾角、
+   质量比、转轴倾角与信息卡显示。
+
    平均要素（J2000 + 每世纪速率）：
-     L = 218.3164477° + 481267.88123421°/cy  → 恒星月 27.321582 d
+     L = 218.3164477° + 481267.88123421°/cy  → 27.321582 d（含岁差的 of-date 周期）
      ϖ =  83.3532465° +   4069.0137287°/cy   → 近点月 27.554550 d
      Ω = 125.0445479° -   1934.1362891°/cy   → 交点退行 18.61 年
-   自转 W0 38.3213°，Ẇ 13.17635815°/天（655.72 h，潮汐锁定）；
-   平均极轴相对 J2000 轨道面 5.159°，含天平动的最大倾角 6.68°。
-   未建模太阳摄动引起的高频摄动/物理天平动。
+   注意 L̇ − 岁差 = 13.176358 °/天，与 IAU 的 Ẇ 完全一致 → 确实是
+   「分点 of date」口径（frame: "of-date"），与行星的 J2000 口径不同。
+
+   自转 W0 38.3213°，Ẇ 13.17635815°/天；平均极轴相对 J2000 轨道面 5.159°，
+   含天平动的最大倾角 6.68°。
    ============================================================ */
 const MOON = defineBody({
   name: "月球", type: "卫星",
@@ -183,6 +192,11 @@ const MOON = defineBody({
     varpiDegPerCentury: 4069.0137287,
     nodeDegPerCentury: -1934.1362891,
   },
+  // 平均要素是「分点 of date」口径；位置本身走 ELP，
+  // 派生量（转轴倾角）需要按此标记先换到 J2000 黄道
+  frame: "of-date",
+  // 位置模型标记：orbit-math.orbitalPosition 见此改走 moon-ephemeris.js
+  ephemeris: "elp2000-truncated",
 
   // m_moon/(m_earth+m_moon)，用于地月质心
   massRatio: 1 / 82.30056,
@@ -190,13 +204,51 @@ const MOON = defineBody({
   pole: {
     raDeg: 269.9949, decDeg: 66.5392,
     raRatePerCentury: 0.0031, decRatePerCentury: 0.0130,
+    // pck00011 BODY301_NUT_PREC_RA / _DEC，角度取 BODY3_NUT_PREC_ANGLES。
+    // 光学天平动：RA 主项 −3.8787°、DEC 主项 1.5419°，省掉会让月面坐标差 1.6°。
+    // pck 原文规定 RA 用 sin、DEC 用 cos（orientation-math.poleAnglesAt）。
+    // rateDegPerDay = pck 的度/世纪 ÷ 36525（文件注释里的度/天只有 6 位有效数字）。
+    periodicDeg: [
+      { raAmpDeg: -3.8787, decAmpDeg: 1.5419, phaseDeg: 125.045, rateDegPerDay: -0.0529921 },
+      { raAmpDeg: -0.1204, decAmpDeg: 0.0239, phaseDeg: 250.089, rateDegPerDay: -0.1059842 },
+      { raAmpDeg: 0.07, decAmpDeg: -0.0278, phaseDeg: 260.008, rateDegPerDay: 13.0120009 },
+      { raAmpDeg: -0.0172, decAmpDeg: 0.0068, phaseDeg: 176.625, rateDegPerDay: 13.3407154 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0, phaseDeg: 357.529, rateDegPerDay: 0.9856003 },
+      { raAmpDeg: 0.0072, decAmpDeg: -0.0029, phaseDeg: 311.589, rateDegPerDay: 26.4057084 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0009, phaseDeg: 134.963, rateDegPerDay: 13.064993 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0, phaseDeg: 276.617, rateDegPerDay: 0.3287146 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0, phaseDeg: 34.226, rateDegPerDay: 1.7484877 },
+      { raAmpDeg: -0.0052, decAmpDeg: 0.0008, phaseDeg: 15.134, rateDegPerDay: -0.1589763 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0, phaseDeg: 119.743, rateDegPerDay: 0.0036096 },
+      { raAmpDeg: 0.0, decAmpDeg: 0.0, phaseDeg: 239.961, rateDegPerDay: 0.1643573 },
+      { raAmpDeg: 0.0043, decAmpDeg: -0.0009, phaseDeg: 25.053, rateDegPerDay: 12.9590088 },
+    ],
   },
   spin: {
     w0Deg: 38.3213, wRateDegPerDay: 13.17635815,
     wRate2DegPerDay2: -1.4e-12,
+    // pck00011 BODY301_NUT_PREC_PM（W 的 13 个周期项，主项 3.5610°）
+    periodicDeg: [
+      { ampDeg: 3.561, phaseDeg: 125.045, rateDegPerDay: -0.0529921 },
+      { ampDeg: 0.1208, phaseDeg: 250.089, rateDegPerDay: -0.1059842 },
+      { ampDeg: -0.0642, phaseDeg: 260.008, rateDegPerDay: 13.0120009 },
+      { ampDeg: 0.0158, phaseDeg: 176.625, rateDegPerDay: 13.3407154 },
+      { ampDeg: 0.0252, phaseDeg: 357.529, rateDegPerDay: 0.9856003 },
+      { ampDeg: -0.0066, phaseDeg: 311.589, rateDegPerDay: 26.4057084 },
+      { ampDeg: -0.0047, phaseDeg: 134.963, rateDegPerDay: 13.064993 },
+      { ampDeg: -0.0046, phaseDeg: 276.617, rateDegPerDay: 0.3287146 },
+      { ampDeg: 0.0028, phaseDeg: 34.226, rateDegPerDay: 1.7484877 },
+      { ampDeg: 0.0052, phaseDeg: 15.134, rateDegPerDay: -0.1589763 },
+      { ampDeg: 0.004, phaseDeg: 119.743, rateDegPerDay: 0.0036096 },
+      { ampDeg: 0.0019, phaseDeg: 239.961, rateDegPerDay: 0.1643573 },
+      { ampDeg: -0.0044, phaseDeg: 25.053, rateDegPerDay: 12.9590088 },
+    ],
   },
-  obliquityDeg: 5.159,
-  obliquityMaxDeg: 6.68,
+  // 月球赤道相对月球轨道面 6.68°，Cassini 定律下几乎恒定（实测 6.66–6.73°）。
+  // 旧值 5.159 是拿 IAU 极轴的**线性项**去和轨道法线求夹角得到的 —— 而那线性项
+  // 其实是天平动进动锥的锥心（离黄极只有 0.02°），根本不是真实自转轴。
+  obliquityDeg: 6.68,
+  obliquityMaxDeg: 6.68,   // Cassini 定律下最大≈平均，保留字段以兼容既有引用
 
   moons: 0, moonsAsOf: "2026-11",
   desc: "384,400 km",
