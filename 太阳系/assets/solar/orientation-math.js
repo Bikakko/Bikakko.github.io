@@ -1,7 +1,7 @@
 /* ============================================================
    自转/极轴数学（无 three 依赖，可在 Node 直接测试）
    - IAU 极轴：赤道 J2000 的 RA/Dec（含每世纪线性项）
-   - 自转角 W：W0 + Ẇ·d + Ẅ·d²
+   - 自转角 W：W0 + Ẇ·d + Ẅ·d² + Σ Aᵢ·sin(Mᵢ0 + Ṁᵢ·d)
    - 世界坐标约定：黄道 (x, y, z) → (x, z, -y)
    ============================================================ */
 import { DEG } from "./config.js";
@@ -62,9 +62,12 @@ export function nodeAt(cfg, days) {
   return equatorialToEcliptic(ra + 90, 0);
 }
 
-// 自转角 W = W0 + Ẇ·d + Ẅ·d²：线性项先按周期取模，避免极大 simTime
-// 乘速率后溢出；二次项必须用完整 days——若也取模，Ẅ·d² 每圈被重置，
-// 长历元下自转相位会持续漂移。最后整体 mod 360 保证精度。
+// 自转角 W = W0 + Ẇ·d + Ẅ·d² + Σ Aᵢ·sin(Mᵢ0 + Ṁᵢ·d)
+// 线性项先按周期取模，避免极大 simTime 乘速率后溢出；二次项必须用完整 days——
+// 若也取模，Ẅ·d² 每圈被重置，长历元下自转相位会持续漂移。
+// 周期项（IAU NUT_PREC_PM，如水星物理天平动）按各自周期取模：sin 以 360° 为周期，
+// 所以「days 按 Ṁᵢ 的周期取模」在数学上精确等价于用完整 days，既保留跨圈相位
+// 连续性（5 个周期与自转周期不通约，绝不能套用线性项那个取模值），又不丢精度。
 export function spinAngleRad(spin, days) {
   const rate = spin.wRateDegPerDay;
   const w0 = spin.w0Deg || 0;
@@ -73,7 +76,15 @@ export function spinAngleRad(spin, days) {
   const period = 360 / Math.abs(rate);
   let d = days % period;
   if (d < 0) d += period;
-  const deg = w0 + rate * d + (spin.wRate2DegPerDay2 || 0) * days * days;
+  let deg = w0 + rate * d + (spin.wRate2DegPerDay2 || 0) * days * days;
+  if (spin.periodicDeg) {
+    for (const t of spin.periodicDeg) {
+      const p = 360 / Math.abs(t.rateDegPerDay);
+      let td = days % p;
+      if (td < 0) td += p;
+      deg += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * td) * DEG);
+    }
+  }
   return (((deg % 360) + 360) % 360) * DEG;
 }
 

@@ -37,13 +37,67 @@ test("自转角：与完整公式 mod 360 等价，结果恒在 [0, 2π)", () =>
   for (const cfg of [SUN_CFG, MOON_CFG, ...PLANETS]) {
     for (const days of [0, 100, 365.25, 3652.5, -365.25]) {
       const s = cfg.spin;
-      const full = (s.w0Deg || 0) + s.wRateDegPerDay * days
+      let full = (s.w0Deg || 0) + s.wRateDegPerDay * days
         + (s.wRate2DegPerDay2 || 0) * days * days;
+      for (const t of s.periodicDeg || []) {
+        full += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * days) * DEG);
+      }
       const expected = (((full % 360) + 360) % 360) * DEG;
       const got = spinAngleRad(s, days);
       assert.ok(close(got, expected, 1e-6), `${cfg.name} t=${days}: ${got} vs ${expected}`);
       assert.ok(got >= 0 && got < TAU, `${cfg.name} t=${days} 越界`);
     }
+  }
+});
+
+test("自转角：周期项按各自周期取模，与完整 days 严格等价（回归）", () => {
+  // 周期项绝不能套用线性项那个「按自转周期取模」的 days：5 个天平动周期
+  // （87.97/43.98/29.32/21.99/17.59 d）与自转周期 58.646 d 不通约，
+  // 套用会让相位每圈重置。这里用远大于自转周期的历元做等价性检验。
+  const spin = {
+    w0Deg: 329.5988, wRateDegPerDay: 6.1385108,
+    periodicDeg: [
+      { ampDeg: 0.01067257, phaseDeg: 174.7910857, rateDegPerDay: 4.092335 },
+      { ampDeg: -0.00112309, phaseDeg: 349.5821714, rateDegPerDay: 8.184670 },
+    ],
+  };
+  for (const days of [0.5, 58.646146, 3652.5, 36525, -3652.5, 1e6]) {
+    let full = spin.w0Deg + spin.wRateDegPerDay * days;
+    for (const t of spin.periodicDeg) {
+      full += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * days) * DEG);
+    }
+    const expected = (((full % 360) + 360) % 360) * DEG;
+    assert.ok(close(spinAngleRad(spin, days), expected, 1e-9), `t=${days}`);
+  }
+});
+
+test("自转角：周期项确实生效，量级符合 IAU BODY199 天平动", () => {
+  const merc = PLANETS.find(p => p.name === "水星");
+  const linearOnly = { w0Deg: merc.spin.w0Deg, wRateDegPerDay: merc.spin.wRateDegPerDay };
+  let maxDiff = 0;
+  // 扫一个完整公转周期，周期项总和的峰值应达到主项 0.01067257° 的量级
+  for (let d = 0; d <= 87.969; d += 0.05) {
+    let diff = spinAngleRad(merc.spin, d) - spinAngleRad(linearOnly, d);
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));   // 折回 (-π, π]
+    maxDiff = Math.max(maxDiff, Math.abs(diff) / DEG);
+  }
+  assert.ok(maxDiff > 0.008 && maxDiff < 0.013,
+    `周期项峰值 ${maxDiff}° 应接近 0.01067257°`);
+
+  // J2000 时刻：M1 = 174.7910857°，主项贡献 = 0.01067257·sin(174.7910857°)
+  const at0 = spinAngleRad(merc.spin, 0) - spinAngleRad(linearOnly, 0);
+  const want = 0.01067257 * Math.sin(174.7910857 * DEG)
+    - 0.00112309 * Math.sin(349.5821714 * DEG)
+    - 0.00011040 * Math.sin(164.3732571 * DEG)
+    - 0.00002539 * Math.sin(339.1643429 * DEG)
+    - 0.00000571 * Math.sin(153.9554286 * DEG);
+  assert.ok(close(at0 / DEG, want, 1e-9), `J2000 周期项 ${at0 / DEG} vs ${want}`);
+});
+
+test("自转角：非水星天体的 pck 周期项为空，行为与旧实现完全一致", () => {
+  for (const cfg of [SUN_CFG, MOON_CFG, ...PLANETS]) {
+    if (cfg.name === "水星") continue;
+    assert.equal(cfg.spin.periodicDeg, undefined, `${cfg.name} 不应带周期项`);
   }
 });
 

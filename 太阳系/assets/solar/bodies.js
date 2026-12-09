@@ -7,9 +7,11 @@
    - 轨道：JPL SSD Approximate Positions of the Planets, Table 1
      （J2000 要素 + 每世纪线性速率，有效区间 1800–2050；
        不含 Table 2b 的 b/c/s/f 附加项，长期跨度精度有限）
-   - 半径/卫星数：NSSDCA Planetary Fact Sheets（卫星数为 2026-11 JPL 快照）
+   - 半径/卫星数：NSSDCA Planetary Fact Sheets（卫星数为 2026-11 JPL 快照）；
+     水星平均半径改用 IAU 2015 / JPL SSD 物理参数表的 2439.4 km（见水星段注释）
    - 自转：IAU WGCCRE 2015 / NAIF pck00011.tpc
-     （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）
+     （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
+     W 的周期项（NUT_PREC_PM）目前只有水星有，其余天体 pck 中全为 0
    - 形状：NAIF pck00011.tpc 三轴 RADII（赤道/极半径）。
      radiusKm 保持事实表平均半径（测试/信息卡口径不变）；扁球体带 shape，
      几何用赤道半径 + scale.y 压扁；太阳/金星/月球在 pck 中为球体，无 shape。
@@ -69,12 +71,16 @@ const SUN = defineBody({
 
 /* ============================================================
    水星
-   2,439.7 km；J2000 六根数见下；恒星自转 1407.5 h；
+   平均半径 2,439.4 km（IAU 2015 / JPL SSD 物理参数表，±0.1）；
+   J2000 六根数见下；恒星自转 1407.5 h；
    相对轨道面 0.034°，顺行
    ============================================================ */
 const MERCURY = defineBody({
   name: "水星", type: "类地行星",
-  radiusKm: 2439.7,
+  // IAU 2015 建议平均半径 2439.4 km（Perry 等 2015，MESSENGER 无线电掩星），
+  // 与 JPL SSD Planetary Physical Parameters 的 Mean Radius 一致。
+  // 旧值 2439.7 是 2009 IAU 报告 / NSSDCA 事实表口径，已弃用。
+  radiusKm: 2439.4,
   // pck00011 BODY199：赤道 2440.53 / 极 2438.26（近球体）
   shape: { equatorialKm: 2440.53, polarKm: 2438.26 },
 
@@ -88,14 +94,26 @@ const MERCURY = defineBody({
     raDeg: 281.0103, decDeg: 61.4155,
     raRatePerCentury: -0.0328, decRatePerCentury: -0.0049,
   },
-  spin: { w0Deg: 329.5988, wRateDegPerDay: 6.1385108 },
+  spin: {
+    w0Deg: 329.5988, wRateDegPerDay: 6.1385108,
+    // pck00011 BODY199_NUT_PREC_PM：W 的 5 个周期项（3:2 共振的物理天平动）。
+    // 省略它们会让日下点经度出现约 0.015°（≈0.6 km 表面弧长）的零均值误差。
+    periodicDeg: [
+      { ampDeg: 0.01067257, phaseDeg: 174.7910857, rateDegPerDay: 4.092335 },
+      { ampDeg: -0.00112309, phaseDeg: 349.5821714, rateDegPerDay: 8.184670 },
+      { ampDeg: -0.00011040, phaseDeg: 164.3732571, rateDegPerDay: 12.277005 },
+      { ampDeg: -0.00002539, phaseDeg: 339.1643429, rateDegPerDay: 16.369340 },
+      { ampDeg: -0.00000571, phaseDeg: 153.9554286, rateDegPerDay: 20.461675 },
+    ],
+  },
   obliquityDeg: 0.034,
 
   moons: 0, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 6023600,   // m/m☉，JPL GM 比值；下同
   colorA: 0x9a8f85, colorB: 0x5c524a, colorC: 0xc9bdb0,
   noiseFreq: 9.0, bandAmp: 0.0,
-  // MESSENGER MDIS 665m 自然色全球 mosaic（USGS PD）；陨石坑与辐射纹真实
+  // USGS「Mercury MESSENGER MDIS Global Mosaic 250m」（2013-05 版）750 nm 单色全球镶嵌，
+  // 官方声明 100% 覆盖、极区无缺口；陨石坑与辐射纹真实。来源与处理见 CREDITS.md
   mapUrl: "assets/textures/mercury_2k.jpg",
 });
 

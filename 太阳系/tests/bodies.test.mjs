@@ -10,7 +10,8 @@ const AU_UNIT = 10.06;
 // 权威数据快照（JPL SSD Table 1 J2000 / NSSDCA Fact Sheet / IAU 2015 PCK）
 const EXPECTED = {
   "水星": {
-    radiusKm: 2439.7, aAU: 0.38709927, e: 0.20563593,
+    // IAU 2015 / JPL SSD 物理参数表平均半径（旧 2009 IAU 报告口径为 2439.7）
+    radiusKm: 2439.4, aAU: 0.38709927, e: 0.20563593,
     incDeg: 7.00497902, nodeDeg: 48.33076593,
     varpiDeg: 77.45779628, meanLonDeg: 252.25032350, orbitDays: 87.969,
     obliquity: 0.034, rotationHours: 1407.6, retrograde: false,
@@ -97,6 +98,28 @@ test("IAU 自转速率与方向：恒星周期、逆行标志", () => {
       assert.equal(cfg.spin.wRateDegPerDay < 0, e.retrograde, `${cfg.name} 自转方向`);
     }
   }
+});
+
+test("水星 W 的 5 个周期项与 pck00011 BODY199_NUT_PREC_PM 逐位一致", () => {
+  const merc = PLANETS.find(p => p.name === "水星");
+  assert.equal(merc.spin.w0Deg, 329.5988);
+  assert.equal(merc.spin.wRateDegPerDay, 6.1385108);
+  assert.deepEqual(merc.spin.periodicDeg, [
+    { ampDeg: 0.01067257, phaseDeg: 174.7910857, rateDegPerDay: 4.092335 },
+    { ampDeg: -0.00112309, phaseDeg: 349.5821714, rateDegPerDay: 8.184670 },
+    { ampDeg: -0.00011040, phaseDeg: 164.3732571, rateDegPerDay: 12.277005 },
+    { ampDeg: -0.00002539, phaseDeg: 339.1643429, rateDegPerDay: 16.369340 },
+    { ampDeg: -0.00000571, phaseDeg: 153.9554286, rateDegPerDay: 20.461675 },
+  ]);
+  // pck 中 BODY199_NUT_PREC_RA / _DEC 全为 0，极轴不应带周期项
+  assert.equal(merc.pole.periodic, undefined);
+});
+
+test("水星平均半径取 IAU 2015 的 2439.4 km，落在 pck 三轴半径之间", () => {
+  const merc = PLANETS.find(p => p.name === "水星");
+  assert.equal(merc.radiusKm, 2439.4);
+  assert.ok(merc.shape.polarKm <= merc.radiusKm && merc.radiusKm <= merc.shape.equatorialKm,
+    `平均半径 ${merc.radiusKm} 应在 [${merc.shape.polarKm}, ${merc.shape.equatorialKm}] 内`);
 });
 
 test("IAU 极轴相对轨道面的倾角与资料一致", () => {
