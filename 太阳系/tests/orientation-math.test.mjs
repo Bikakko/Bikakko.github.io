@@ -40,7 +40,8 @@ test("自转角：与完整公式 mod 360 等价，结果恒在 [0, 2π)", () =>
       let full = (s.w0Deg || 0) + s.wRateDegPerDay * days
         + (s.wRate2DegPerDay2 || 0) * days * days;
       for (const t of s.periodicDeg || []) {
-        full += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * days) * DEG);
+        full += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * days
+          + (t.rate2DegPerDay2 || 0) * days * days) * DEG);
       }
       const expected = (((full % 360) + 360) % 360) * DEG;
       const got = spinAngleRad(s, days);
@@ -94,14 +95,37 @@ test("自转角：周期项确实生效，量级符合 IAU BODY199 天平动", (
   assert.ok(close(at0 / DEG, want, 1e-9), `J2000 周期项 ${at0 / DEG} vs ${want}`);
 });
 
-test("自转角：只有水星与月球带 pck 周期项，其余天体为空", () => {
+test("自转角：只有水星、月球与火星带 pck 周期项，其余天体为空", () => {
   for (const cfg of [SUN_CFG, MOON_CFG, ...PLANETS]) {
     const has = cfg.spin.periodicDeg !== undefined;
-    assert.equal(has, cfg.name === "水星" || cfg.name === "月球", `${cfg.name} W 周期项`);
-    // 极轴周期项（NUT_PREC_RA/DEC）目前只有月球有
+    assert.equal(has, cfg.name === "水星" || cfg.name === "月球" || cfg.name === "火星",
+      `${cfg.name} W 周期项`);
+    // 共用角度的极轴周期项只有月球有（月球 RA/DEC 等长且同索引）
     assert.equal(cfg.pole.periodicDeg !== undefined, cfg.name === "月球",
-      `${cfg.name} 极轴周期项`);
+      `${cfg.name} 共用角度极轴周期项`);
+    // 独立索引通道只有火星有（pck 中 RA 15 项 / DEC 20 项，长度不等）
+    const indep = cfg.pole.periodicRaDeg !== undefined || cfg.pole.periodicDecDeg !== undefined;
+    assert.equal(indep, cfg.name === "火星", `${cfg.name} 独立索引极轴周期项`);
   }
+});
+
+test("周期项角度：带二次项时用完整 days，不被取模重置（回归）", () => {
+  // pck 的 ANGLES 是 (度, 度/世纪, 度/世纪²)；有二次项时按周期取模会破坏相位。
+  // 用「线性部分恰好整圈」的历元验证二次项仍被计入。
+  const spin = {
+    w0Deg: 0, wRateDegPerDay: 360,
+    periodicDeg: [
+      { ampDeg: 2, phaseDeg: 0, rateDegPerDay: 360, rate2DegPerDay2: 1e-4 },
+      { ampDeg: 2, phaseDeg: 0, rateDegPerDay: 360 },   // 无二次项，走取模路径
+    ],
+  };
+  // days = 100：线性角度整 100 圈归零，二次项给出 1e-4·100² = 1°
+  const got = spinAngleRad(spin, 100) / DEG;
+  const want = (2 * Math.sin(1 * DEG) + 2 * Math.sin(0)) ;
+  assert.ok(close(got, want, 1e-9), `${got} vs ${want}`);
+  // days = 200：二次项 4°
+  const got2 = spinAngleRad(spin, 200) / DEG;
+  assert.ok(close(got2, 2 * Math.sin(4 * DEG), 1e-9), `${got2}`);
 });
 
 test("月球极轴与自转角补齐 pck00011 BODY301 周期项（光学天平动）", () => {
@@ -138,6 +162,25 @@ test("月球极轴与自转角补齐 pck00011 BODY301 周期项（光学天平�
   const got = poleAt(MOON_CFG, 0);
   assert.ok(close(got.x, want.x, 1e-12) && close(got.y, want.y, 1e-12)
     && close(got.z, want.z, 1e-12), "J2000 极轴应等于逐项手算结果");
+});
+
+test("火星极轴走独立索引通道，J2000 极轴等于逐项手算结果", () => {
+  const mars = PLANETS.find(p => p.name === "火星");
+  let ra = mars.pole.raDeg, dec = mars.pole.decDeg;
+  for (const t of mars.pole.periodicRaDeg) ra += t.ampDeg * Math.sin(t.phaseDeg * DEG);
+  for (const t of mars.pole.periodicDecDeg) dec += t.ampDeg * Math.cos(t.phaseDeg * DEG);
+  const want = equatorialToEcliptic(ra, dec);
+  const got = poleAt(mars, 0);
+  assert.ok(close(got.x, want.x, 1e-12) && close(got.y, want.y, 1e-12)
+    && close(got.z, want.z, 1e-12), "J2000 极轴应等于逐项手算结果");
+
+  // 独立通道与共用通道互不干扰：共用通道为空时结果不变
+  const shared = {
+    ...mars,
+    pole: { ...mars.pole, periodicRaDeg: undefined, periodicDecDeg: undefined },
+  };
+  const a = poleAt(mars, 1234.5), b = poleAt(shared, 1234.5);
+  assert.ok(angularSeparationDeg(a, b) > 1.4, "去掉周期项后极轴应明显偏移");
 });
 
 test("极轴：所有天体在 J2000 与百年后都是单位向量", () => {

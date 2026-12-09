@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PLANETS, SUN_CFG, MOON_CFG, SATURN_CFG, ringGap } from "../assets/solar/bodies.js";
-import { axisObliquityDeg, equatorialToEcliptic, angularSeparationDeg, poleAt } from "../assets/solar/orientation-math.js";
+import { axisObliquityDeg, equatorialToEcliptic, angularSeparationDeg, poleAt,
+  spinAngleRad } from "../assets/solar/orientation-math.js";
 import { orbitalPosition } from "../assets/solar/orbit-math.js";
 
 const KM_PER_AU = 149597870.7;
+const DEG = Math.PI / 180;
 const AU_UNIT = 10.06;
 
 // 权威数据快照（JPL SSD Table 1 J2000 / NSSDCA Fact Sheet / IAU 2015 PCK）
@@ -32,8 +34,9 @@ const EXPECTED = {
     radiusKm: 3389.5, aAU: 1.52371034, e: 0.09339410,
     incDeg: 1.84969142, nodeDeg: 49.55953891,
     varpiDeg: 336.05637041, meanLonDeg: 355.44656795, orbitDays: 686.98,
-    // IAU 2015 极轴；旧 2009 极轴/事实表给的 25.19° 对应旧模型
-    obliquity: 23.916, rotationHours: 24.6230, retrograde: false,
+    // pck00011 BODY499 完整模型（线性项 + NUT_PREC_RA/DEC 周期项）；
+    // 只用线性项会得到 23.916°，与 NSSDCA 事实表的 25.19° 不符
+    obliquity: 25.1916, rotationHours: 24.6230, retrograde: false,
   },
   "木星": {
     radiusKm: 69911, aAU: 5.20288700, e: 0.04838624,
@@ -113,6 +116,39 @@ test("水星 W 的 5 个周期项与 pck00011 BODY199_NUT_PREC_PM 逐位一致",
   ]);
   // pck 中 BODY199_NUT_PREC_RA / _DEC 全为 0，极轴不应带周期项
   assert.equal(merc.pole.periodic, undefined);
+});
+
+test("火星周期项与 pck00011 BODY499_NUT_PREC_RA/DEC/PM 逐位一致", () => {
+  const mars = PLANETS.find(p => p.name === "火星");
+  // pck 中 RA 15 项 / DEC 20 项 / PM 26 项，各自按下标配 BODY4_NUT_PREC_ANGLES[i]，
+  // 长度不等，所以走独立索引通道（periodicRaDeg / periodicDecDeg），不能用共用角度的 periodicDeg。
+  assert.equal(mars.pole.periodicDeg, undefined);
+  assert.equal(mars.pole.periodicRaDeg.length, 5);
+  assert.equal(mars.pole.periodicDecDeg.length, 5);
+  assert.equal(mars.spin.periodicDeg.length, 6);
+
+  // 幅度最大的三项：角度速率只有 0.5042615°/世纪，1800–2050 内几乎是常数偏置
+  const bigRa = mars.pole.periodicRaDeg.at(-1);
+  const bigDec = mars.pole.periodicDecDeg.at(-1);
+  const bigPm = mars.spin.periodicDeg.at(-1);
+  assert.deepEqual(
+    [bigRa.ampDeg, bigRa.phaseDeg, bigDec.ampDeg, bigDec.phaseDeg, bigPm.ampDeg, bigPm.phaseDeg],
+    [0.419057, 79.398797, 1.591274, 166.325722, 0.584542, 95.391654]);
+  for (const t of [bigRa, bigDec, bigPm]) {
+    assert.ok(close(t.rateDegPerDay, 0.5042615 / 36525, 1e-15), `速率 ${t.rateDegPerDay}`);
+  }
+
+  // 周期项带来的偏置：极轴方向约 1.57°、W 约 0.58°（J2000）
+  const bare = {
+    ...mars,
+    pole: { ...mars.pole, periodicRaDeg: undefined, periodicDecDeg: undefined },
+    spin: { ...mars.spin, periodicDeg: undefined },
+  };
+  const dPole = angularSeparationDeg(poleAt(mars, 0), poleAt(bare, 0));
+  assert.ok(dPole > 1.5 && dPole < 1.63, `极轴偏置 ${dPole}°`);
+  let dW = spinAngleRad(mars.spin, 0) - spinAngleRad(bare.spin, 0);
+  dW = Math.atan2(Math.sin(dW), Math.cos(dW)) / DEG;
+  assert.ok(Math.abs(dW) > 0.55 && Math.abs(dW) < 0.61, `W 偏置 ${dW}°`);
 });
 
 test("水星平均半径取 IAU 2015 的 2439.4 km，落在 pck 三轴半径之间", () => {

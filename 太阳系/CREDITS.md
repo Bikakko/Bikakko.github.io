@@ -37,8 +37,10 @@ Saturn ring tau(r): Voyager 1 RSS X-band occultation (1980-11-13), PDS VG_2803
   水星平均半径改用 IAU 2015 / JPL SSD Planetary Physical Parameters 的 2439.4 km
 - 自转 / 极轴：IAU WGCCRE 2015 / NAIF pck00011.tpc
   （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
-  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（水星、月球非零），
-  极轴周期项取 `BODY*_NUT_PREC_RA/DEC`（目前只有月球非零，角度用 `BODY3_NUT_PREC_ANGLES`）
+  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（水星、月球、火星非零），
+  极轴周期项取 `BODY*_NUT_PREC_RA/DEC`（月球用 `BODY3_NUT_PREC_ANGLES`，
+  火星用 `BODY4_NUT_PREC_ANGLES`；pck 中 RA/DEC/PM 三组长度可以不同，
+  各自按下标对应 `ANGLES[i]`）
 - 形状（赤道/极半径）：NAIF pck00011.tpc 三轴 RADII
 - 太阳临边昏暗：Neckel & Labs 1994, Solar Physics 153, 91（可见光 550 nm 多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
 - 太阳较差自转：Snodgrass & Ulrich 1990, ApJ 351, 309（光球恒星自转 ω(φ)=14.713−2.396sin²φ−1.787sin⁴φ °/天）

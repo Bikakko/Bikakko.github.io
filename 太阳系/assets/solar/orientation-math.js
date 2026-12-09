@@ -4,9 +4,16 @@
    - 自转角 W：W0 + Ẇ·d + Ẅ·d² + Σ Aᵢ·sin(Mᵢ0 + Ṁᵢ·d)
    - 世界坐标约定：黄道 (x, y, z) → (x, z, -y)
 
-   周期项（pck00011 的 NUT_PREC_RA/DEC/PM）目前只有水星与月球有：
-   水星是 3:2 共振的物理天平动，月球是光学天平动（幅度达 3.9°）——
+   周期项（pck00011 的 NUT_PREC_RA/DEC/PM）目前只有水星、月球与火星有：
+   水星是 3:2 共振的物理天平动，月球是光学天平动（幅度达 3.9°），
+   火星的 RA/DEC/PM 三组全非零 —— 其中幅度最大的三项（0.42°/1.59°/0.58°）
+   角度速率只有 0.5°/世纪，在 1800–2050 内几乎是常数偏置而不是摆动。
    pck 原文规定 RA 与 W 用 sin、DEC 用 cos。
+
+   pck 的三组系数各自按下标配 BODY*_NUT_PREC_ANGLES[i]，长度可以不同
+   （火星 RA 15 项 / DEC 20 项 / PM 26 项），所以这里提供两条通道：
+     pole.periodicDeg   —— RA/DEC 共用同一个角度（两组等长时用，月球）
+     pole.periodicRaDeg / pole.periodicDecDeg —— 各自配角度（不等长时用，火星）
    ============================================================ */
 import { DEG } from "./config.js";
 import { eclipticOfDateToJ2000 } from "./ecliptic-precession.js";
@@ -50,20 +57,39 @@ export function angularSeparationDeg(a, b) {
   return Math.acos(c) / DEG;
 }
 
-/* 极轴在给定时刻的赤经/赤纬（度）：线性岁差项 + IAU 周期项。
-   周期项按各自周期对 days 取模 —— sin/cos 以 360° 为周期，取模在数学上
-   与用完整 days 精确等价，同时避免极大 simTime 乘速率后丢精度。 */
+/* 周期项角度（弧度）。pck 的 ANGLES 是 (度, 度/世纪, 度/世纪²) 三元组，
+   这里统一换算成 phaseDeg / rateDegPerDay / rate2DegPerDay2。
+   没有二次项时按角度周期对 days 取模 —— sin/cos 以 360° 为周期，取模在数学上
+   与用完整 days 精确等价，同时避免极大 simTime 乘速率后丢精度；
+   有二次项时取模会破坏相位连续性，必须用完整 days。 */
+function periodicAngleRad(t, days) {
+  const rate2 = t.rate2DegPerDay2 || 0;
+  if (rate2) return (t.phaseDeg + t.rateDegPerDay * days + rate2 * days * days) * DEG;
+  const rate = t.rateDegPerDay;
+  if (!Number.isFinite(rate) || rate === 0) return t.phaseDeg * DEG;
+  const p = 360 / Math.abs(rate);
+  let td = days % p;
+  if (td < 0) td += p;
+  return (t.phaseDeg + rate * td) * DEG;
+}
+
+/* 极轴在给定时刻的赤经/赤纬（度）：线性岁差项 + IAU 周期项。 */
 function poleAnglesAt(cfg, days) {
   const T = days / 36525;
   let ra = cfg.pole.raDeg + (cfg.pole.raRatePerCentury || 0) * T;
   let dec = cfg.pole.decDeg + (cfg.pole.decRatePerCentury || 0) * T;
+  // RA/DEC 共用同一个角度（pck 中两组系数等长且同索引时）
   for (const t of cfg.pole.periodicDeg || []) {
-    const p = 360 / Math.abs(t.rateDegPerDay);
-    let td = days % p;
-    if (td < 0) td += p;
-    const th = (t.phaseDeg + t.rateDegPerDay * td) * DEG;
+    const th = periodicAngleRad(t, days);
     ra += t.raAmpDeg * Math.sin(th);    // pck：RA 用 sin
     dec += t.decAmpDeg * Math.cos(th);  // pck：DEC 用 cos
+  }
+  // RA/DEC 各自配角度（pck 中两组长度不同，各自对应 ANGLES[i]）
+  for (const t of cfg.pole.periodicRaDeg || []) {
+    ra += t.ampDeg * Math.sin(periodicAngleRad(t, days));
+  }
+  for (const t of cfg.pole.periodicDecDeg || []) {
+    dec += t.ampDeg * Math.cos(periodicAngleRad(t, days));
   }
   return { ra, dec };
 }
@@ -99,10 +125,7 @@ export function spinAngleRad(spin, days) {
   let deg = w0 + rate * d + (spin.wRate2DegPerDay2 || 0) * days * days;
   if (spin.periodicDeg) {
     for (const t of spin.periodicDeg) {
-      const p = 360 / Math.abs(t.rateDegPerDay);
-      let td = days % p;
-      if (td < 0) td += p;
-      deg += t.ampDeg * Math.sin((t.phaseDeg + t.rateDegPerDay * td) * DEG);
+      deg += t.ampDeg * Math.sin(periodicAngleRad(t, days));
     }
   }
   return (((deg % 360) + 360) % 360) * DEG;

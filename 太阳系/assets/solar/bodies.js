@@ -11,8 +11,8 @@
      水星平均半径改用 IAU 2015 / JPL SSD 物理参数表的 2439.4 km（见水星段注释）
    - 自转：IAU WGCCRE 2015 / NAIF pck00011.tpc
      （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
-     W 的周期项（NUT_PREC_PM）只有水星与月球有，其余天体 pck 中全为 0；
-     极轴的周期项（NUT_PREC_RA/DEC）目前只有月球有
+     W 的周期项（NUT_PREC_PM）只有水星、月球与火星有，其余天体 pck 中全为 0；
+     极轴的周期项（NUT_PREC_RA/DEC）只有月球与火星有
    - 形状：NAIF pck00011.tpc 三轴 RADII（赤道/极半径）。
      radiusKm 保持事实表平均半径（测试/信息卡口径不变）；扁球体带 shape，
      几何用赤道半径 + scale.y 压扁；太阳/金星/月球在 pck 中为球体，无 shape。
@@ -300,8 +300,10 @@ const EARTH = defineBody({
 /* ============================================================
    火星
    3,389.5 km；恒星自转 24.623 h；
-   IAU 2015 极轴 317.269202°/54.432516°，相对 J2000 轨道面 23.916°。
-   注意：NSSDCA 旧事实表的 25.19° 对应 2009 旧极轴。
+   IAU 2015 极轴线性项 317.269202°/54.432516°，加上 pck 的周期项后
+   相对 J2000 轨道面 25.1916° —— 与 NSSDCA 事实表的 25.19° 一致。
+   只用线性项会得到 23.916°，那是错的（周期项里最大的一项在 1800–2050
+   内几乎是常数偏置，不是摆动）。
    ============================================================ */
 const MARS = defineBody({
   name: "火星", type: "类地行星",
@@ -318,9 +320,39 @@ const MARS = defineBody({
   pole: {
     raDeg: 317.269202, decDeg: 54.432516,
     raRatePerCentury: -0.10927547, decRatePerCentury: -0.05827105,
+    // pck00011 BODY499_NUT_PREC_RA（5 个非零项，角度取 BODY4_NUT_PREC_ANGLES[10..14]）。
+    // 末项 0.419057° 的角度速率只有 0.5042615°/世纪，1800–2050 内几乎是常数偏置。
+    periodicRaDeg: [
+      { ampDeg: 6.8e-05, phaseDeg: 198.991226, rateDegPerDay: 0.524010458548939 },
+      { ampDeg: 0.000238, phaseDeg: 226.292679, rateDegPerDay: 1.04807258393155 },
+      { ampDeg: 5.2e-05, phaseDeg: 249.663391, rateDegPerDay: 1.57209377575086 },
+      { ampDeg: 9e-06, phaseDeg: 266.18351, rateDegPerDay: 2.09611599712526 },
+      { ampDeg: 0.419057, phaseDeg: 79.398797, rateDegPerDay: 1.38059274469541e-05 },
+    ],
+    // pck00011 BODY499_NUT_PREC_DEC（5 个非零项，角度取 ANGLES[15..19]）。
+    // 末项 1.591274° 同样是常数偏置 —— 省掉它转轴倾角会从 25.19° 掉到 23.92°。
+    periodicDecDeg: [
+      { ampDeg: 5.1e-05, phaseDeg: 122.433576, rateDegPerDay: 0.524023018414784 },
+      { ampDeg: 0.000141, phaseDeg: 43.058401, rateDegPerDay: 1.0480732464668 },
+      { ampDeg: 3.1e-05, phaseDeg: 57.663379, rateDegPerDay: 1.57209450295688 },
+      { ampDeg: 5e-06, phaseDeg: 79.476401, rateDegPerDay: 2.09611634498015 },
+      { ampDeg: 1.591274, phaseDeg: 166.325722, rateDegPerDay: 1.38059274469541e-05 },
+    ],
   },
-  spin: { w0Deg: 176.049863, wRateDegPerDay: 350.891982443297 },
-  obliquityDeg: 23.916,
+  spin: {
+    w0Deg: 176.049863, wRateDegPerDay: 350.891982443297,
+    // pck00011 BODY499_NUT_PREC_PM（W 的 6 个非零项，角度取 ANGLES[20..25]）。
+    // 末项 0.584542° 在 1800–2050 内近似常数，省掉会让赤道经度整体偏 0.58°。
+    periodicDeg: [
+      { ampDeg: 0.000145, phaseDeg: 129.071773, rateDegPerDay: 0.524025539340178 },
+      { ampDeg: 0.000157, phaseDeg: 36.352167, rateDegPerDay: 1.04807795644353 },
+      { ampDeg: 4e-05, phaseDeg: 56.668646, rateDegPerDay: 1.57209937127995 },
+      { ampDeg: 1e-06, phaseDeg: 67.364003, rateDegPerDay: 2.09610555021218 },
+      { ampDeg: 1e-06, phaseDeg: 104.79268, rateDegPerDay: 2.6201352158193 },
+      { ampDeg: 0.584542, phaseDeg: 95.391654, rateDegPerDay: 1.38059274469541e-05 },
+    ],
+  },
+  obliquityDeg: 25.1916,
 
   moons: 2, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 3098708,
