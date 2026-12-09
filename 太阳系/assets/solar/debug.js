@@ -152,6 +152,78 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
         offset: p.orbitLine ? p.orbitLine.position.toArray().map(v => +v.toFixed(9)) : null,
       }));
     },
+    // 轨道线渲染探针：贴近观察时是否已切到自适应折线，以及它在屏幕上的真实形状
+    // （最大段长、最小离天体像素距离），用来验证折角修复是否真的生效
+    orbitProbe() {
+      camera.updateMatrixWorld();
+      const v = new THREE.Vector3();
+      const toScreen = (x, y, z) => {
+        v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+        const depth = -v.z;
+        v.applyMatrix4(camera.projectionMatrix);
+        return {
+          sx: (v.x * 0.5 + 0.5) * innerWidth,
+          sy: (-v.y * 0.5 + 0.5) * innerHeight,
+          depth,
+        };
+      };
+      return planets.map(p => {
+        const near = p.orbitNear, far = p.orbitLine;
+        if (!near) return { name: p.cfg.name, near: false };
+        const arr = near.geometry.getAttribute("position").array;
+        const count = near.geometry.drawRange.count;
+        const off = near.position;
+        const body = new THREE.Vector3();
+        p.group.getWorldPosition(body);
+        const bs = toScreen(body.x, body.y, body.z);
+        let maxSeg = 0, onScreen = 0, inFront = 0, minD = Infinity;
+        let prev = null;
+        for (let i = 0; i < count; i++) {
+          const q = toScreen(arr[i * 3] + off.x, arr[i * 3 + 1] + off.y, arr[i * 3 + 2] + off.z);
+          if (q.depth <= camera.near) { prev = null; continue; }
+          inFront++;
+          const inView = q.sx >= 0 && q.sx <= innerWidth && q.sy >= 0 && q.sy <= innerHeight;
+          if (inView) onScreen++;
+          const dBody = Math.hypot(q.sx - bs.sx, q.sy - bs.sy);
+          if (inView && dBody < minD) minD = dBody;
+          if (prev && (inView || prev.inView)) {
+            const L = Math.hypot(q.sx - prev.sx, q.sy - prev.sy);
+            if (L > maxSeg) maxSeg = L;
+          }
+          prev = { sx: q.sx, sy: q.sy, inView };
+        }
+        return {
+          name: p.cfg.name,
+          farVisible: far.visible, nearVisible: near.visible,
+          count, inFront, onScreen,
+          maxSegPx: +maxSeg.toFixed(3),
+          minDistToBodyPx: Number.isFinite(minD) ? +minD.toFixed(2) : null,
+          bodyPx: { x: +bs.sx.toFixed(1), y: +bs.sy.toFixed(1) },
+        };
+      });
+    },
+    // 把某条自适应轨道线在屏幕内的顶点投影出来（按绘制顺序），用于核对形状
+    orbitScreen(name, max = 4000) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p || !p.orbitNear) return null;
+      camera.updateMatrixWorld();
+      const v = new THREE.Vector3();
+      const arr = p.orbitNear.geometry.getAttribute("position").array;
+      const count = p.orbitNear.geometry.drawRange.count;
+      const off = p.orbitNear.position;
+      const out = [];
+      for (let i = 0; i < count && out.length < max; i++) {
+        v.set(arr[i * 3] + off.x, arr[i * 3 + 1] + off.y, arr[i * 3 + 2] + off.z)
+          .applyMatrix4(camera.matrixWorldInverse);
+        const depth = -v.z;
+        v.applyMatrix4(camera.projectionMatrix);
+        const sx = (v.x * 0.5 + 0.5) * innerWidth, sy = (-v.y * 0.5 + 0.5) * innerHeight;
+        if (depth <= camera.near) continue;
+        if (sx < -400 || sx > innerWidth + 400 || sy < -400 || sy > innerHeight + 400) continue;
+        out.push([+sx.toFixed(2), +sy.toFixed(2), +depth.toFixed(6)]);
+      }
+      return { name, count, points: out };
+    },
     get zoomAnchor() { return rig.getZoomAnchorName(); },
     view() {
       const f = rig.getFocusTarget();

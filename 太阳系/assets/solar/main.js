@@ -130,6 +130,8 @@ function animate() {
   updatePlanets(planets, simTime);
   updateSun(sunRecord, simTime);
   rig.updateCamera(dt);
+  // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角
+  space.updateOrbits(camera, innerHeight);
 
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;

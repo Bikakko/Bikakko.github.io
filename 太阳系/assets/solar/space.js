@@ -15,6 +15,9 @@ import {
 } from "./shaders.js";
 import { makeMinDot } from "./dots.js";
 import { orbitalPointAtE } from "./orbit-math.js";
+import {
+  buildOrbitTable, nearestOnOrbit, coarseThreshold, planAdaptive, fillCameraRelative,
+} from "./orbit-tess.js";
 import { makePose } from "./pose.js";
 import { attachBodyMap } from "./textures.js";
 import { RING_PROFILE } from "./ring-profile.js";
@@ -272,6 +275,29 @@ export function makeOrbitLine(cfg, days) {
   return new THREE.LineLoop(geo, mat);
 }
 
+// 贴近观察时替换上面的固定折线：顶点每帧重写（自适应细分 + 相机相对坐标）。
+// 缓冲容量按 planAdaptive 的顶点数上限定；实际画多少由 drawRange 决定。
+const ORBIT_NEAR_CAP = 16384;
+// 自适应折线在屏幕上的目标段长（像素）。段长越小越圆滑，顶点也越多。
+const ORBIT_TARGET_PX = 2.5;
+
+function makeNearOrbitLine() {
+  const geo = new THREE.BufferGeometry();
+  const attr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP * 3), 3);
+  attr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute("position", attr);
+  geo.setDrawRange(0, 0);
+  const mat = new THREE.LineBasicMaterial({
+    color: 0x4a5a80, transparent: true, opacity: 0.34,
+    depthWrite: false,
+  });
+  const line = new THREE.Line(geo, mat);
+  // 顶点相对相机且每帧重写，包围球没有意义；轨道线本来也几乎总是可见
+  line.frustumCulled = false;
+  line.visible = false;
+  return line;
+}
+
 /* ============================================================
    4. 土星环
    ============================================================ */
@@ -459,6 +485,10 @@ export function createSpace(scene, renderer) {
     scene.add(group);
     const orbitLine = makeOrbitLine(cfg, qT);
     scene.add(orbitLine);
+    // 贴近观察时接替 orbitLine 的自适应折线，以及它用的查找表
+    const orbitNear = makeNearOrbitLine();
+    scene.add(orbitNear);
+    const orbitTable = buildOrbitTable(cfg, qT / 36525);
 
     // 「最小可见光点」：天体本体严格按真实比例，全景下地球不足 0.001px，
     // 物理上不可见。这里叠一个屏幕尺寸恒定的指示光点，属于 UI 层，
@@ -467,7 +497,7 @@ export function createSpace(scene, renderer) {
     group.add(dot);
 
     planets.push({
-      cfg, group, mesh, dot, ring, satellites, orbitLine,
+      cfg, group, mesh, dot, ring, satellites, orbitLine, orbitNear, orbitTable,
       pose: makePose(), spinRad: 0,
     });
     clickable.push(mesh, dot);
@@ -495,12 +525,41 @@ export function createSpace(scene, renderer) {
       const attr = p.orbitLine.geometry.getAttribute("position");
       fillOrbitPoints(p.cfg, days, attr);
       p.orbitLine.geometry.computeBoundingSphere();
+      p.orbitTable = buildOrbitTable(p.cfg, days / 36525);
+    }
+  }
+
+  // 每帧在相机就位之后调用：哪条轨道离相机近到固定折线会露出折角，
+  // 就把它换成自适应细分 + 相机相对坐标的折线，其余轨道沿用远景折线。
+  const orbitIdx = new Float64Array(ORBIT_NEAR_CAP);
+  function updateOrbits(camera, viewportH) {
+    const fPx = (viewportH / 2) / Math.tan(camera.fov * Math.PI / 360);
+    const kappa = ORBIT_TARGET_PX / fPx;
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    for (const p of planets) {
+      const tbl = p.orbitTable;
+      const near = coarseThreshold(tbl, fPx, ORBIT_TARGET_PX);
+      if (nearestOnOrbit(tbl, cx, cy, cz).dist < near) {
+        const count = planAdaptive(tbl, cx, cy, cz, kappa, orbitIdx);
+        const attr = p.orbitNear.geometry.getAttribute("position");
+        fillCameraRelative(tbl, orbitIdx, count, cx, cy, cz, attr.array);
+        attr.needsUpdate = true;
+        p.orbitNear.geometry.setDrawRange(0, count);
+        // 顶点已是「世界坐标 − 相机位置」，对象放在相机处让
+        // modelViewMatrix 的平移分量恒为 0，只剩旋转，避免 float32 相消
+        p.orbitNear.position.copy(camera.position);
+        p.orbitNear.visible = true;
+        p.orbitLine.visible = false;
+      } else if (p.orbitNear.visible) {
+        p.orbitNear.visible = false;
+        p.orbitLine.visible = true;
+      }
     }
   }
 
   return {
     stars, sunUniforms, sunGroup, sunMesh, sunRecord, coronas, sunDot,
-    planets, focusables, clickable, rebuildOrbits,
+    planets, focusables, clickable, rebuildOrbits, updateOrbits,
     moonMesh: moonRecord ? moonRecord.mesh : null,
     moonDot: moonRecord ? moonRecord.dot : null,
   };

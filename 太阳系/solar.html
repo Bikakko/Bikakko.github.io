@@ -51,6 +51,11 @@
     color: #fff; margin-bottom: 1px;
   }
   .hud .brand span { color: #ffd27f; }
+  /* 版本号：发版日期，挂在标题下一行，小字号不抢主标题 */
+  .hud .ver {
+    font-size: 9px; letter-spacing: 0.16em; color: #5c6889;
+    margin: -2px 0 2px;
+  }
   .hud .row { color: #8794b5; }
   .hud .val { color: #ffd9a0; }
   #simShort { display: none; }
@@ -482,6 +487,7 @@
 
 <div class="hud" id="hud">
   <div class="brand">SO<span>LAR</span></div>
+  <div class="ver">v2026-12-10</div>
   <div class="row">时间 <span class="val" id="simtime"><span id="simFull">—</span><span id="simShort">—</span></span></div>
   <div class="row">播放速度 <span class="val" id="speed">实时跟随</span></div>
   <div class="row" id="fpsRow">帧率 <span class="val" id="fps">—</span></div>
