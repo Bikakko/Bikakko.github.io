@@ -225,6 +225,35 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       return { name, count, points: out };
     },
     get zoomAnchor() { return rig.getZoomAnchorName(); },
+    // 云层叠层探针：核对 uDeck/uHasMap 是否真的点亮，以及各参数当前值
+    deck(name) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p) return null;
+      const u = p.mesh.material.uniforms;
+      if (!u || !u.uDeck) return { name, deck: false };
+      return {
+        name,
+        deck: u.uDeck.value === 1,
+        hasMap: u.uHasMap.value === 1,
+        color: u.uDeckColor.value.toArray().map(v => +v.toFixed(4)),
+        opacity: u.uDeckOpacity.value,
+        freq: u.uDeckFreq.value,
+        bandAmp: u.uDeckBand.value,
+        drift: u.uDeckDrift.value,
+      };
+    },
+    // 临时改云层参数做 A/B（只影响当前会话，不写回 cfg）
+    setDeck(name, patch) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p) return null;
+      const u = p.mesh.material.uniforms;
+      if (!u || !u.uDeck) return null;
+      if (patch.opacity !== undefined) u.uDeckOpacity.value = patch.opacity;
+      if (patch.drift !== undefined) u.uDeckDrift.value = patch.drift;
+      if (patch.bandAmp !== undefined) u.uDeckBand.value = patch.bandAmp;
+      if (patch.freq !== undefined) u.uDeckFreq.value = patch.freq;
+      return this.deck(name);
+    },
     view() {
       const f = rig.getFocusTarget();
       return {

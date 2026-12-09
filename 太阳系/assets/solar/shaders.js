@@ -66,6 +66,13 @@ export const NOISE_GLSL = /* glsl */ `
 `;
 
 export function makePlanetMaterial(cfg) {
+  // 云层叠层色按显示空间（sRGB 0..1）直传：自定义 shader 绕过 three 色彩管线，
+  // 位图采样值即最终显示值，云层必须与位图在同一空间混合才不错色。
+  // （uColorA/B/C 走 THREE.Color 会被转进线性工作空间，那是程序化分支的约定。）
+  const deck = cfg.cloudDeck;
+  const srgb = (hex) => new THREE.Vector3(
+    ((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime:      { value: 0 },
@@ -78,6 +85,13 @@ export function makePlanetMaterial(cfg) {
       // 位图渐进增强：未加载时采样 1×1 白图、uHasMap=0 走程序化底色
       uMap:       { value: WHITE_TEX },
       uHasMap:    { value: 0 },
+      // 云层叠层（cfg.cloudDeck）：位图当底、半透明云层罩在上面
+      uDeck:      { value: deck ? 1 : 0 },
+      uDeckColor: { value: deck ? srgb(deck.color) : new THREE.Vector3(1, 1, 1) },
+      uDeckOpacity: { value: deck ? deck.opacity : 0 },
+      uDeckFreq:  { value: deck ? deck.freq : 1 },
+      uDeckBand:  { value: deck ? deck.bandAmp : 0 },
+      uDeckDrift: { value: deck ? deck.drift : 0 },
       // 扁球缩放补偿：mesh.scale.y=s 时预乘 (1,1/s²,1)，见顶点着色器注释
       uNScale:    { value: new THREE.Vector3(1, 1, 1) },
     },
@@ -118,6 +132,12 @@ export function makePlanetMaterial(cfg) {
       uniform float uEarth;
       uniform sampler2D uMap;
       uniform float uHasMap;
+      uniform float uDeck;
+      uniform vec3 uDeckColor;
+      uniform float uDeckOpacity;
+      uniform float uDeckFreq;
+      uniform float uDeckBand;
+      uniform float uDeckDrift;
 
       varying vec2 vUv;
       varying vec3 vPos;
@@ -171,6 +191,26 @@ export function makePlanetMaterial(cfg) {
           float cloud = fbm3(p * 5.2 + vec3(uTime * 0.02, 0.0, 0.0), 5);
           float cmask = smoothstep(0.56, 0.72, cloud) * 0.55;
           col = mix(col, vec3(1.0), cmask);
+        }
+
+        // 云层叠层：位图当底、半透明云层罩在上面。只在位图就绪时生效——
+        // 未加载时程序化底色本身就是云层外观，再叠一层会重复。
+        // uDeckColor 按显示空间传入，与原样采样的位图同空间混合。
+        if (uDeck > 0.5 && uHasMap > 0.5) {
+          // 云顶相对地表超自转：绕自转轴（物体 +Y）随时间漂移
+          float da = uTime * uDeckDrift;
+          vec3 q = vec3(p.x * cos(da) - p.z * sin(da), p.y, p.x * sin(da) + p.z * cos(da));
+
+          float cn = fbm3(q * uDeckFreq + 7.0, 5);
+          // 纬向条带：金星云层以纬向流为主，条带振幅由 uDeckBand 控制
+          float bandN = fbm3(vec3(q.x * uDeckFreq * 0.7, q.y * uDeckFreq * 2.6, q.z * uDeckFreq * 0.7) + 3.0, 5);
+          float bandWave = sin(q.y * 9.0 + bandN * 4.5) * 0.5 + 0.5;
+          float dens = mix(cn, bandWave, uDeckBand);
+
+          // 云厚处更不透明，薄处透出地表
+          float cover = smoothstep(0.30, 0.70, dens);
+          float alpha = uDeckOpacity * (0.72 + 0.28 * cover);
+          col = mix(col, uDeckColor * (0.94 + 0.10 * cover), alpha);
         }
 
         // 光照：点光源在原点

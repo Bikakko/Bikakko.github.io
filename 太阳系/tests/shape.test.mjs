@@ -117,6 +117,30 @@ test("makePlanetMaterial 默认携带安全的贴图/法线缩放 uniform", () =
   assert.ok(mat.fragmentShader.includes("uHasMap"), "片元着色器应有贴图开关");
 });
 
+test("云层叠层：仅带 cloudDeck 的天体点亮 uDeck，色值按显示空间直传", () => {
+  const venus = makePlanetMaterial(byName("金星"));
+  assert.equal(venus.uniforms.uDeck.value, 1, "金星应启用云层叠层");
+  const d = byName("金星").cloudDeck;
+  assert.equal(venus.uniforms.uDeckOpacity.value, d.opacity);
+  assert.equal(venus.uniforms.uDeckFreq.value, d.freq);
+  assert.equal(venus.uniforms.uDeckBand.value, d.bandAmp);
+  assert.equal(venus.uniforms.uDeckDrift.value, d.drift);
+  // 0xRRGGBB 按 sRGB 0..1 直传（不走 THREE.Color 的线性转换），才能与原样采样的位图同空间混合
+  const want = [((d.color >> 16) & 255) / 255, ((d.color >> 8) & 255) / 255, (d.color & 255) / 255];
+  const got = venus.uniforms.uDeckColor.value.toArray();
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(got[i] - want[i]) < 1e-12, `uDeckColor[${i}] ${got[i]} vs ${want[i]}`);
+
+  // 其余天体不带 cloudDeck，uDeck 必须为 0，避免误叠云层
+  for (const name of ["地球", "火星", "水星", "木星", "土星"]) {
+    const m = makePlanetMaterial(byName(name));
+    assert.equal(m.uniforms.uDeck.value, 0, `${name} 不应启用云层叠层`);
+    assert.equal(m.uniforms.uDeckOpacity.value, 0, `${name} 云层不透明度应为 0`);
+  }
+  // 叠层分支必须以 uHasMap 为前提：贴图未加载时程序化底色本身即云层外观
+  assert.ok(venus.fragmentShader.includes("uDeck > 0.5 && uHasMap > 0.5"),
+    "云层叠层须仅在位图就绪时生效");
+});
+
 test("applyBodyMap：自定义 shader 保持 NoColorSpace 原样采样并点亮 uHasMap", () => {
   const mat = makePlanetMaterial(byName("火星"));
   const tex = new THREE.DataTexture(new Uint8Array([1, 2, 3, 255]), 1, 1);

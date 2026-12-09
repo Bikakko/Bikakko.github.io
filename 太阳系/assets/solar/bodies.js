@@ -145,8 +145,18 @@ const VENUS = defineBody({
   // 旧 0.55 带状振幅会做出气态巨行星般的条纹，与真实云层不符。UV 标记未建模。
   // 程序化分支盘心总增益约 ×2.05，且 hex 经 THREE.Color 转线性空间，故通道
   // 取值按增益反推、压低到 sRGB≤185，避免亮区裁剪到 255（显示约 205–250 淡奶黄）
+  // 仅在位图未加载时作为回退底色
   colorA: 0xb3b0a4, colorB: 0xa8a496, colorC: 0xb8b4a6,
   noiseFreq: 3.2, bandAmp: 0.10,
+  // USGS「Venus Magellan Colorized Global Mosaic」雷达（SAR）地表反射率全球镶嵌。
+  // 光学相机穿不过金星云层，雷达是唯一权威全球地表产品；颜色为 USGS 为增强
+  // 小尺度构造做的伪彩色，不是真彩色。来源与处理见 CREDITS.md
+  mapUrl: "assets/textures/venus_2k.jpg",
+  // 云层叠层：雷达地表当底、半透明云层罩在上面（见 shaders.js uDeck*）。
+  // 肉眼看到的金星是云层而非地表，故不透明度取 0.62——云层为主、地表构造仍可辨。
+  // color 按显示空间给（与原样采样的位图同空间混合）；drift 为云顶相对地表的
+  // 超自转漂移角速度（rad/s，实时而非模拟时间，与地球云层同一时间基准）
+  cloudDeck: { color: 0xe9dcc0, opacity: 0.62, freq: 2.6, bandAmp: 0.34, drift: 0.012 },
 });
 
 /* ============================================================

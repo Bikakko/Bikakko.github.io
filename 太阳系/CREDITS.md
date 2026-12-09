@@ -13,6 +13,7 @@
 | mercury_2k.jpg | USGS Astrogeology「Mercury MESSENGER MDIS Global Mosaic 250m」（2013-05 版，MDIS NAC/WAC 750 nm 单色全球镶嵌，250 m/px；官方声明 100% 覆盖，北极 90°N–82.5°N 与南极 90°S–85°S 由平均极区镶嵌补齐，其余缺口用高入射角影像垫底）。经 USGS planetarymaps WMS（`/maps/mercury/mercury_simp_cyl_quads.map`，图层 `MESSENGER_May2013`，SRS EPSG:4326）按 8 块 90°×90° 瓦片、每块 4096×4096（45.5 px/°）渲染后面积平均下采样至 2048×1024，未做人工调色 | USGS Astrogeology / MESSENGER Team / Arizona State University | 公有领域 (USGS) |
 | jupiter_2k.jpg | NASA/JPL/Space Science Institute「Cassini's Best Maps of Jupiter (Cylindrical Map)」PIA07782，Cassini ISS 窄角相机 2000-12 飞掠 750/451 nm 合成真彩色（色彩接近肉眼所见），3601×1801 降采样至 2048×1024 | NASA / JPL / Space Science Institute | 公有领域 (PD-USGov) |
 | saturn_2k.jpg | Solar System Scope「2k_saturn」土星表面图（基于 NASA 影像数据），2048×1024。NASA 无土星本体全球等距柱状真彩色产品，故采用此合规源 | Solar System Scope (https://www.solarsystemscope.com/textures/) | CC-BY 4.0 |
+| venus_2k.jpg | USGS Astrogeology「Venus Magellan Colorized Global Mosaic」雷达（SAR）地表反射率全球镶嵌。**金星被不透明云层包裹，光学相机拍不到地表，雷达是唯一权威全球地表产品**；USGS 为增强小尺度构造做了彩色化，**颜色为伪彩色而非真彩色**。经 USGS planetarymaps WMS（`/maps/venus/venus_simp_cyl_quads.map`，图层 `MAGELLAN_color`，SRS EPSG:4326）按 8 块 90°×90° 瓦片、每块 4096×4096（45.5 px/°）渲染后面积平均下采样至 2048×1024，未做人工调色。**渲染时叠加半透明程序化云层**（`bodies.js` 的 `cloudDeck`），以还原肉眼所见的云层外观 | NASA / JPL / USGS Astrogeology Science Center | 公有领域 (PD-USGov) |
 
 ## 土星环光学深度剖面（assets/data/saturn_ring_tau.csv）
 
