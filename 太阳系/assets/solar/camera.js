@@ -14,6 +14,7 @@ import {
 } from "./camera-math.js";
 import { createPicker } from "./camera-pick.js";
 import { createFocusControl, SURFACE_RATIO } from "./camera-focus.js";
+import { coRotate } from "./camera-corotate.js";
 
 export function createCameraRig({ canvas, camera, space, hud }) {
   const { focusables, moonMesh, sunGroup } = space;
@@ -503,6 +504,10 @@ export function createCameraRig({ canvas, camera, space, hud }) {
   }
 
   const _base = new THREE.Vector3();
+  // 聚焦共转的状态与临时量（数学在 camera-corotate.js）
+  const _coBody = new THREE.Vector3();
+  const _coSun = new THREE.Vector3();
+  const coState = { prevU: null, target: null };
 
   function updateCamera(dt) {
     updateKeyboardMove(dt);
@@ -522,6 +527,19 @@ export function createCameraRig({ canvas, camera, space, hud }) {
       const curLog = Math.log(Math.max(orbit.dist, 1e-9));
       const tgtLog = Math.log(Math.max(orbit.tDist, 1e-9));
       orbit.dist = Math.exp(curLog + (tgtLog - curLog) * k);
+    }
+
+    // 聚焦共转：观察方向锁在「随天体公转一起转」的参考系里，相位角恒定。
+    // 镜头仍然每帧跟到天体位置，变的只是「从哪个方向看」——高速播放时
+    // 太阳、轨道线、其他行星不再绕着画面转。聚焦太阳本身时自动跳过。
+    const ftNow = focus.getTarget();
+    if (ftNow) {
+      ftNow.group.getWorldPosition(_coBody);
+      sunGroup.getWorldPosition(_coSun);
+      coRotate(coState, ftNow, _coBody, _coSun, orbit);
+    } else {
+      coState.prevU = null;
+      coState.target = null;
     }
 
     // 推拉动画：按 r = dist/refDist 反推 target，让锚点全程钉在光标下。

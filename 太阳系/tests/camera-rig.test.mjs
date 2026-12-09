@@ -191,3 +191,46 @@ test("视口未布局（aspect=NaN）时全景距离仍有限，resize 后能缓
   assert.ok(Number.isFinite(orbit.dist), `缓动后 dist=${orbit.dist}`);
   assert.ok(close(orbit.dist, target, target * 1e-6), `${orbit.dist} 未收敛到 ${target}`);
 });
+
+/* 聚焦共转：镜头跟到天体位置的同时，观察方向锁在随公转一起转的参考系里。
+   相位角（相机-天体-太阳）必须恒定，否则高速播放时太阳和轨道线会绕着画面转。 */
+test("聚焦共转：天体公转 1/4 圈，相位角恒定且观察方向确实跟着转", () => {
+  const { rig, orbit, camera, planets, step } = makeRig();
+  const venus = planets.find(p => p.cfg.name === "金星");
+  rig.focusOn(venus.cfg, venus.group);
+  step(31);
+
+  const phase = () => {
+    const off = camera.position.clone().sub(venus.group.position).normalize();
+    const toSun = venus.group.position.clone().negate().normalize();   // 太阳在原点
+    return off.angleTo(toSun) * 180 / Math.PI;
+  };
+  const off0 = camera.position.clone().sub(venus.group.position).normalize();
+  const ph0 = phase();
+
+  for (let i = 1; i <= 600; i++) {
+    orbitalPosition(venus.cfg, 56 * i / 600, venus.group.position);   // 224.7 天一圈
+    step(1);
+  }
+
+  const ph1 = phase();
+  const off1 = camera.position.clone().sub(venus.group.position).normalize();
+  assert.ok(close(ph1, ph0, 1e-3), `相位角 ${ph0} -> ${ph1}，应保持不变`);
+  assert.ok(off0.angleTo(off1) * 180 / Math.PI > 30, "观察方向应随公转转动，否则共转没生效");
+  assert.ok(close(orbit.tTheta, orbit.theta, 1e-9), "目标方位应与当前方位同帧转动");
+});
+
+test("未聚焦时天体公转不影响相机朝向", () => {
+  const { rig, camera, planets, step } = makeRig();
+  const venus = planets.find(p => p.cfg.name === "金星");
+  step(5);
+  const dir0 = new THREE.Vector3();
+  camera.getWorldDirection(dir0);
+  for (let i = 1; i <= 600; i++) {
+    orbitalPosition(venus.cfg, 56 * i / 600, venus.group.position);
+    step(1);
+  }
+  const dir1 = new THREE.Vector3();
+  camera.getWorldDirection(dir1);
+  assert.ok(close(dir0.angleTo(dir1) * 180 / Math.PI, 0, 1e-9), "自由视角不应被公转带动");
+});
