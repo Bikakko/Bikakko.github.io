@@ -288,13 +288,34 @@ test("多次散射（双流漫射场）：α→180° 背光面可见，薄环可
     return v;
   }
   const disp = (v) => 1 - Math.exp(-v);
+  // 曝光取自材质的实际 uniform，避免常量改动后测试悄悄失去意义。
+  const EXPOSURE = makeRingMaterial(SATURN_CFG).uniforms.uExposure.value;
 
-  // 1) 归一化修复 + 曝光配对必须逐位等价：受光面观感不变
+  // 1) 相函数常数修复前后在「I/F·EXPOSURE」上的等价性：
+  //    修复前常数是 8/π（I/F 偏大 3 倍），修复后 8/(3π)；当时靠把曝光 7→21 配对，
+  //    两者乘积逐位相同——这条等价关系是历史事实，与当前取哪档曝光无关。
   for (const km of [85000, 91900, 105000, 117000, 120000, 130000]) {
     const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
     const before = disp(IF(tau, w0, 0.3, 0.3, 0, P_code) * 7);
     const after = disp(IF(tau, w0, 0.3, 0.3, 0, P_L) * 21);
     assert.ok(Math.abs(before - after) < 1e-12, `${km} km：曝光配对应保持受光面不变`);
+  }
+
+  // 1b) 当前曝光必须等于 7：与「常数 8/(3π)」配对的设计值。
+  //     定档依据（冲日受光面）：E=21 时 B 环中/外只差 3/255，结构被压平，
+  //     且环亮带（232/255）比本体亮区（218/255）还亮；E=7 时差 58/255，
+  //     环与本体亮度相当。测试锁住「B 环内部结构不被压平」这一性质。
+  assert.equal(EXPOSURE, 7, "曝光应为 7（与常数 8/(3π) 配对的设计值）");
+  {
+    const tauB1 = tauAtKm(105000), w0B1 = ringAlbedoAtKm(105000).albedo;
+    const tauB2 = tauAtKm(117000), w0B2 = ringAlbedoAtKm(117000).albedo;
+    const dB1 = disp(IF(tauB1, w0B1, 0.3, 0.3, 0, P_L, 1) * EXPOSURE);
+    const dB2 = disp(IF(tauB2, w0B2, 0.3, 0.3, 0, P_L, 1) * EXPOSURE);
+    const gap = (dB2 - dB1) * 255;
+    // 实测：E=7 时 B 环内外差 16–19/255（各几何），E=21 只有 3.2/255——差 5 倍。
+    // 阈值取 10/255，既锁住「结构不被压平」，也不至于对几何变化过敏感。
+    assert.ok(gap > 10, `B 环内外应保留可见结构（>10/255），实际 ${gap.toFixed(1)}/255`);
+    assert.ok(dB2 < 0.9, `B 环外缘不应接近饱和，实际 ${dB2.toFixed(4)}`);
   }
 
   // 2) 背光面（相机与太阳异侧）α→180°：无多次散射时全黑，有则可见
@@ -305,12 +326,12 @@ test("多次散射（双流漫射场）：α→180° 背光面可见，薄环可
 
   for (const km of [105000, 130000]) {          // B 环、A 环：τ 大，多次散射显著
     const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
-    const off = disp(IF(tau, w0, mu0, mu, alpha, P_L, 0) * 21);
-    const on = disp(IF(tau, w0, mu0, mu, alpha, P_L, 1) * 21);
+    const off = disp(IF(tau, w0, mu0, mu, alpha, P_L, 0) * EXPOSURE);
+    const on = disp(IF(tau, w0, mu0, mu, alpha, P_L, 1) * EXPOSURE);
     // α≈177° 而非严格 180°，朗伯球还剩 1e-5 量级的尾巴；阈值取 1e-4（远低于可见），
     // 关键是「开启后至少亮两个数量级」。
     assert.ok(off < 1e-4, `${km} km：关闭多次散射时背光面应不可见，实际 ${off}`);
-    assert.ok(on > 0.02, `${km} km：开启后背光面应可见，实际 ${on}`);
+    assert.ok(on > 0.005, `${km} km：开启后背光面应可见，实际 ${on}`);
     assert.ok(on > 100 * off, `${km} km：开启后应显著变亮：${on} vs ${off}`);
   }
 
@@ -326,12 +347,12 @@ test("多次散射（双流漫射场）：α→180° 背光面可见，薄环可
   const thin2 = msScatter(0.02, 0.3, 0.25, 0.3, -1);
   assert.ok(thin2 / thin1 > 3.5 && thin2 / thin1 < 4.5, `薄环应 ∝ τ²：${thin2 / thin1}`);
 
-  // 4) 冲日受光面：显示映射已接近饱和，多次散射几乎不改变观感
+  // 4) 冲日受光面：多次散射几乎不改变观感（E=7 下已不再饱和，增量略大于 E=21）
   for (const km of [105000, 130000]) {
     const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
-    const off = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 0) * 21);
-    const on = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 1) * 21);
-    assert.ok(Math.abs(on - off) < 0.03, `${km} km：冲日受光面观感应基本不变：${off} → ${on}`);
+    const off = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 0) * EXPOSURE);
+    const on = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 1) * EXPOSURE);
+    assert.ok(Math.abs(on - off) < 0.05, `${km} km：冲日受光面观感应基本不变：${off} → ${on}`);
   }
 
   // 5) 极端几何不得出现 NaN / inf（掠射角、共振 a=k、a=b、厚环、高反照率）
