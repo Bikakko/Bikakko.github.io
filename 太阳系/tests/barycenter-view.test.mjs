@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { createBarycenterView } from "../assets/solar/barycenter-view.js";
 import { solarSystemBarycenter } from "../assets/solar/orbit-math.js";
 import { SUN_CFG, PLANETS } from "../assets/solar/bodies.js";
+import { KM_PER_UNIT } from "../assets/solar/config.js";
 
 globalThis.innerWidth = 1080;
 globalThis.innerHeight = 1080;
@@ -61,7 +62,9 @@ test("聚焦太阳：光点/连线落在质心，标签点亮且定位到投影�
   const ssb = solarSystemBarycenter(simTime, new THREE.Vector3());
   assert.ok(group.visible);
   assert.ok(dot.position.distanceTo(ssb) < 1e-12);
-  assert.ok(Math.abs(r - ssb.length() / SUN_CFG.radius) < 1e-12);
+  // 读数按真实日面半径折算（km），不能用 ssb.length()/SUN_CFG.radius
+  // —— 后者含 RADIUS_SCALE（?size=），会让读数与 HUD 判定随 size 缩放
+  assert.ok(Math.abs(r - ssb.length() * KM_PER_UNIT / SUN_CFG.radiusKm) < 1e-12);
   const arr = line.geometry.attributes.position.array;
   assert.deepEqual([arr[0], arr[1], arr[2]], [0, 0, 0], "连线起点是日心");
   // 顶点缓冲是 float32：0.05 量级的 eps 约 4e-9

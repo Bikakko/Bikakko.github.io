@@ -7,8 +7,8 @@
    - 无速率的简化轨道：固定恒星周期
    - 输出为 three.js 的 Y-up 世界坐标：黄道 (x, y, z) → (x, z, -y)
    ============================================================ */
-import { AU_UNIT, TAU, DEG } from "./config.js";
-import { PLANETS } from "./bodies.js";
+import { AU_UNIT, TAU, DEG, KM_PER_UNIT } from "./config.js";
+import { PLANETS, SUN_CFG } from "./bodies.js";
 import { moonGeocentricPosition } from "./moon-ephemeris.js";
 
 export function solveKepler(M, e) {
@@ -138,4 +138,13 @@ export function solarSystemBarycenter(days, out) {
   }
   const k = 1 / (1 + mSum);
   return out.set(mx * k, my * k, mz * k);
+}
+
+// 把质心偏移（世界单位）折算成「太阳半径倍数」。
+// 必须用 radiusKm 而非 SUN_CFG.radius：后者经 kmToUnit 乘了 RADIUS_SCALE（?size=），
+// 而质心位置是轨道单位、不随 ?size= 缩放——两者相除会让读数缩小 size 倍，
+// HUD 的「日面内/外」判定随之反过来（size=5 时 1.10 R☉ 被读成 0.22 R☉）。
+// 入参用 solarSystemBarycenter 的返回值，避免为读数再重算一遍 8 行星轨道。
+export function barycenterOffsetSolarRadii(pos) {
+  return Math.hypot(pos.x, pos.y, pos.z) * KM_PER_UNIT / SUN_CFG.radiusKm;
 }

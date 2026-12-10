@@ -4,7 +4,7 @@
    ============================================================ */
 import * as THREE from "three";
 import { SUN_CFG, MOON_CFG } from "./bodies.js";
-import { solarSystemBarycenter } from "./orbit-math.js";
+import { solarSystemBarycenter, barycenterOffsetSolarRadii } from "./orbit-math.js";
 import {
   AU_UNIT, KM_PER_UNIT, RADIUS_SCALE, TAU, DEG,
 } from "./config.js";
@@ -55,7 +55,8 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
     // 太阳系质心：世界坐标与相对日心的偏移（太阳半径倍数）
     bary() {
       const v = solarSystemBarycenter(hud.getSimTime(), new THREE.Vector3());
-      return { world: v.toArray(), offsetR: +(v.length() / SUN_CFG.radius).toFixed(4) };
+      // offsetR 与 HUD 同一口径：按真实日面半径（km）折算，不受 ?size= 影响
+      return { world: v.toArray(), offsetR: +barycenterOffsetSolarRadii(v).toFixed(4) };
     },
     get simTime() { return hud.getSimTime(); },
     // 时间探针：核对民用时间、时区、观测地与实时跟随状态

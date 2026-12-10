@@ -7,7 +7,7 @@
    ============================================================ */
 import * as THREE from "three";
 import { SUN_CFG } from "./bodies.js";
-import { solarSystemBarycenter } from "./orbit-math.js";
+import { solarSystemBarycenter, barycenterOffsetSolarRadii } from "./orbit-math.js";
 import { dotTexture } from "./dots.js";
 
 const COLOR = 0x8fd8ff;
@@ -65,7 +65,8 @@ export function createBarycenterView(scene, camera) {
     arr[3] = pos.x; arr[4] = pos.y; arr[5] = pos.z;
     lineGeo.attributes.position.needsUpdate = true;
 
-    const offsetR = pos.length() / SUN_CFG.radius;
+    // 读数按真实日面半径（km）折算，不受 ?size= 放大天体半径影响
+    const offsetR = barycenterOffsetSolarRadii(pos);
     const text = `${offsetR.toFixed(2)} R☉`;
     if (text !== lastEm) { lastEm = text; em.textContent = text; }
 
