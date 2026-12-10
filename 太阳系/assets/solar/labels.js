@@ -56,6 +56,44 @@ export function createLabels({ space, rig, camera }) {
   const projV = new THREE.Vector3();
   const _viewV = new THREE.Vector3();
 
+  /* 底边两个固定把手（右下「操作说明」、左下「光速」）会压住钉在底缘的标签。
+     量的是容器而非把手：抽屉展开后内容区也在避让范围内。
+     测量结果缓存：逐帧读 getBoundingClientRect 会逼浏览器每帧重排，
+     与「用 transform 定位避免触发布局」的初衷相悖。只在 resize 与点击后重测。 */
+  let handles = [];
+  function measureHandles() {
+    handles = [];
+    for (const sel of [".tip", ".light-panel"]) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      handles.push({ l: r.left, r: r.right, t: r.top });
+    }
+  }
+  measureHandles();
+  addEventListener("resize", measureHandles);
+  // 抽屉开合不触发 resize，但会改变占位：点击后重测一次即可
+  document.addEventListener("click", measureHandles, true);
+
+  // 标签宽约 150px（「海王星 30.07 AU」最宽），按一半算横向占用；高约 22px
+  const LABEL_HALF_W = 78;
+  const LABEL_H = 22;
+  const HANDLE_GAP = 6;
+
+  /** 标签若与底边把手重叠，就把它抬到把手上沿之上。 */
+  function avoidBottomHandles(x, y) {
+    for (const h of handles) {
+      const overlapX = x + LABEL_HALF_W > h.l && x - LABEL_HALF_W < h.r;
+      if (overlapX && y + LABEL_H > h.t - HANDLE_GAP) {
+        return Math.max(h.t - HANDLE_GAP - LABEL_H, 20);
+      }
+    }
+    return y;
+  }
+
   function updateLabels() {
     const halfW = innerWidth / 2, halfH = innerHeight / 2;
     const tanHalf = Math.tan(camera.fov * Math.PI / 360);
@@ -119,6 +157,10 @@ export function createLabels({ space, rig, camera }) {
       // 夹进视口，避免屏幕外定位撑出滚动条
       outX = Math.min(Math.max(outX, 34), innerWidth - 34);
       outY = Math.min(Math.max(outY, 20), innerHeight - 26);
+
+      // 底边两个固定把手（右下「操作说明」、左下「光速」）会压住钉在底缘的标签。
+      // 标签宽约 90~150px、自身高约 22px，给把手留出内缩：把手上沿再往上 6px。
+      outY = avoidBottomHandles(outX, outY);
 
       // 用 transform 定位避免每帧触发布局，位置没变则不重写（省重绘）
       if (!r.shown || Math.abs(outX - r.lastX) > 0.5 || Math.abs(outY - r.lastY) > 0.5) {

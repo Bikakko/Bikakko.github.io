@@ -46,6 +46,9 @@
     pointer-events: none;
   }
   .hud.on { opacity: 1; }
+  /* 限宽与 .ctrl 同一口径：右侧卡片列 216 + 边距 22 + HUD 左边距 22 + 空隙 12。
+     光限 .ctrl 不够——文字行（时钟/速度）若更长，仍会把 .hud 顶到卡片列底下。 */
+  .hud { max-width: min(460px, calc(100vw - 272px)); }
   .hud .brand {
     font-size: 17px; letter-spacing: 0.3em; font-weight: 600;
     color: #fff; margin-bottom: 1px;
@@ -102,9 +105,11 @@
     display: flex; flex-direction: column; gap: var(--drawer-gap);
     pointer-events: none;
   }
-  /* 右上：把手靠右，内容在把手下方 */
+  /* 右上：把手靠右，内容在把手下方。
+     时间面板已钉住不压缩，这里也必须跟着不压缩：否则 720p 这类矮屏上
+     control-panel 会缩到比内容还矮，把时间面板顶进下面的信息卡。 */
   .control-panel {
-    width: 100%; flex: 0 1 auto; min-height: 0; align-items: flex-end;
+    width: 100%; flex: 0 0 auto; min-height: 0; align-items: flex-end;
   }
   /* 左下：把手靠左，内容在把手上方；整列高度 = 内容 + 间距 + 把手 */
   .light-panel {
@@ -181,7 +186,6 @@
      「平均密度」「自转周期」「轨道倾角」），否则窄列会把标签挤到换行、
      数值与标签错位；单位留给数值那一列，标签本身不重复。 */
   .info .k { color: #6d7c9e; display: inline-block; width: 62px; }
-  .info .k { color: #6d7c9e; display: inline-block; width: 62px; }
   .info .v { color: #ffd9a0; }
 
   .tp select, .tp input {
@@ -221,15 +225,20 @@
     background: rgba(48, 36, 18, 0.8);
   }
   @media (max-width: 560px) {
-    .ctrl { gap: 5px; max-width: calc(100vw - 200px); }
+    /* 186 列宽 + 右边距 12 + 左边距 14 + 空隙 12：原来按 200 算少了 24px，
+       390px 宽时最后几个调速按钮会被时间面板压住一半 */
+    .hud { max-width: calc(100vw - 224px); }
+    .ctrl { gap: 5px; max-width: 100%; }
     .ctrl button { min-width: 34px; padding: 6px 7px; font-size: 10px; }
   }
 
-  /* 时间内容：独立成卡；位置二级开关也在这里，由 .tp 统一滚动 */
+  /* 时间内容：独立成卡。宽屏上它的内容行数固定（6 行），压缩它只会把
+     「复制状态链接」裁到看不见，收益为零；所以钉住不压缩，把富余高度
+     全部让给下面行数不固定的信息卡去滚动。窄屏高度本来就紧，保留压缩。 */
   .tp {
     display: none;
     width: 100%;
-    flex: 0 1 auto; min-height: 96px; overflow-y: auto;
+    flex: 0 0 auto; min-height: 96px; overflow-y: auto;
     padding: 10px 12px 9px;
     border: 1px solid rgba(120, 150, 200, 0.22); border-radius: 9px;
     background: rgba(8, 12, 22, 0.78);
@@ -400,11 +409,11 @@
   }
   .light-hint { color: #6f7c9c; font-size: 10px; margin-top: 7px; letter-spacing: 0.02em; }
   @media (max-width: 560px) {
-    /* 小屏 HUD 的倍率按钮会折成四行（约 230 高）：抽屉再压一档才盖不到它。
-       310 = HUD 约 230 + 把手与空隙 */
+    /* 小屏 HUD 的倍率按钮会折成四行：320px 宽时实测 HUD 高 260，
+       抽屉上沿必须低于它。330 = HUD 顶 12 + 高 260 + 空隙 24 + 把手 30 + 间距 9 */
     :root {
-      --light-drawer-h: min(268px, calc(100vh - 310px));
-      --light-drawer-h: min(268px, calc(100dvh - 310px));
+      --light-drawer-h: min(268px, calc(100vh - 330px));
+      --light-drawer-h: min(268px, calc(100dvh - 330px));
     }
     /* 小屏上光速卡片是通栏底部抽屉，必然横穿右侧卡片列 */
     .light-panel { left: 12px; right: 12px; bottom: 12px; width: auto; max-width: none; }
@@ -430,6 +439,12 @@
   }
   .static #fpsRow { display: none; }
 
+  /* 矮屏（<=760px 高，如 1280x720）上信息卡 18 行按 1.85 行距放不下，
+     会被迫滚动才能看到「轨道倾角」；收一档行距即可完整显示。 */
+  @media (max-height: 760px) {
+    .info { line-height: 1.6; }
+  }
+
   /* 小屏收一收字号，避免挡住行星 */
   @media (max-width: 560px) {
     .hud { left: 14px; top: 12px; font-size: 11px; }
@@ -438,8 +453,10 @@
     .right { right: 12px; top: 12px; bottom: 48px; width: 186px; gap: 8px; }
     .info { font-size: 10px; }
     .info .k { width: 54px; }
-    /* 字段窄了就把标签换行到控件上方，日期/儒略日才不会被截断 */
-    .tp { padding: 8px 10px; }
+    /* 字段窄了就把标签换行到控件上方，日期/儒略日才不会被截断。
+       窄屏高度本来就紧，时间面板与它的容器都恢复可压缩。 */
+    .tp { padding: 8px 10px; flex: 0 1 auto; }
+    .control-panel { flex: 0 1 auto; }
     .tp-row { flex-wrap: wrap; }
     .tp-k { width: 100%; }
     /* 时钟换成短串：整串会与右侧抽屉列叠在一起 */
@@ -448,8 +465,14 @@
   }
   /* 320px 宽的机器上，11px 的时钟行会把 HUD 顶到卡片列底下：再收一号字 */
   @media (max-width: 360px) {
-    .hud { font-size: 10px; }
+    .hud { font-size: 10px; max-width: calc(100vw - 210px); }
+    .right { width: 172px; }
     .info .k { width: 50px; }
+    .ctrl button { min-width: 32px; padding: 5px 5px; }
+    /* 172 宽的卡片扣掉左右内边距后，数值列只剩 92px，「293 颗（2026-11）」
+       这类带括注的值会折行；收窄内边距与标签列把它拉回一行 */
+    .info.on { padding: 10px 9px; }
+    .info .k { width: 46px; }
   }
 </style>
 </head>
