@@ -10,6 +10,7 @@ import { Q, qStatic, qFocus } from "./config.js";
 import { SUN_CFG, MOON_CFG } from "./bodies.js";
 import { createSpace } from "./space.js";
 import { updatePlanets, updateSun } from "./body-system.js";
+import { updateRingShading } from "./ring-shading.js";
 import { updateMinDot } from "./dots.js";
 import { createHud } from "./hud.js";
 import { createCameraRig } from "./camera.js";
@@ -43,9 +44,9 @@ try {
   console.error("[solar] WebGL 初始化失败", err);
   throw err;
 }
-// 注意：ACES tone mapping 与 sRGB 输出只作用于内建材质（月球、土星环）；
-// 行星/太阳/星空/光晕是自定义 ShaderMaterial，直接输出原始颜色——这是
-// 既有取色刻意绕过色彩管线的结果，改动需整体重新调色。
+// 注意：ACES tone mapping 与 sRGB 输出只作用于内建材质（月球）；
+// 行星/太阳/星空/光晕/土星环都是自定义 ShaderMaterial，直接输出原始颜色——
+// 这是既有取色刻意绕过色彩管线的结果，改动需整体重新调色。
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -132,6 +133,8 @@ function animate() {
   rig.updateCamera(dt);
   // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角
   space.updateOrbits(camera, innerHeight);
+  // 环的光度学/阴影几何量必须在相机就位之后换算（要用本帧相机位置）
+  for (const p of planets) updateRingShading(p, camera);
 
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;

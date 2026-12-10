@@ -15,23 +15,23 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
 
   window.__dbg = {
     get planets() { return planets.map(p => p.cfg.name); },
-    // 某颗行星的自转轴在世界空间的方向
+    // 某颗行星的自转轴在世界空间的方向。
+    // 必须直接取 pose.qPole：mesh.matrixWorld 含 scale.y 压扁（扁球体），
+    // 对非均匀缩放矩阵做 setFromRotationMatrix 提取出的四元数是错的——
+    // 土星（扁率 9.8%）上实测偏差 1.35°，会误导后续的姿态审计。
+    // qPole 由 pose.js 用单位向量建基，不涉及缩放。
     axis(name) {
       const p = planets.find(x => x.cfg.name === name);
       if (!p) return null;
-      p.mesh.updateWorldMatrix(true, false);
-      const m = p.mesh.matrixWorld;
-      const q = new THREE.Quaternion().setFromRotationMatrix(m);
-      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize();
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(p.pose.qPole).normalize();
       return { x: +up.x.toFixed(4), y: +up.y.toFixed(4), z: +up.z.toFixed(4) };
     },
-    // 太阳直射点纬度：行星→太阳 方向与自转轴的夹角余角
+    // 太阳直射点的**行星心**纬度：行星→太阳方向与自转轴的夹角余角。
+    // （与 Horizons ObsSub-LAT 对比时要先换算成大地纬度，扁球体两者相差可观）
     subsolarLat(name) {
       const p = planets.find(x => x.cfg.name === name);
       if (!p) return null;
-      p.mesh.updateWorldMatrix(true, false);
-      const q = new THREE.Quaternion().setFromRotationMatrix(p.mesh.matrixWorld);
-      const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize();
+      const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(p.pose.qPole).normalize();
       const wp = new THREE.Vector3();
       p.group.getWorldPosition(wp);
       const toSun = wp.clone().negate().normalize();
@@ -225,6 +225,50 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       return { name, count, points: out };
     },
     get zoomAnchor() { return rig.getZoomAnchorName(); },
+    // 环探针：核对环材质的光度学几何量（太阳方向/相机位置须在环局部系里）
+    // 以及行星 shader 收到的物体空间太阳方向——阴影算错时这里最先暴露
+    ring(name) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p || !p.ring) return null;
+      const u = p.ring.material.uniforms;
+      const pu = p.mesh.material.uniforms;
+      const f = (v) => (v && v.toArray ? v.toArray().map(x => +x.toFixed(6)) : null);
+      return {
+        name,
+        material: p.ring.material.type,
+        sunDirLocal: f(u.uSunDir && u.uSunDir.value),
+        camPosLocal: f(u.uCamPos && u.uCamPos.value),
+        eqR: u.uEqR && +u.uEqR.value.toFixed(8),
+        polarRatio: u.uPolarRatio && +u.uPolarRatio.value.toFixed(6),
+        sunAngRad: u.uSunAngRad && u.uSunAngRad.value,
+        exposure: u.uExposure && u.uExposure.value,
+        ambient: u.uAmbient && u.uAmbient.value,
+        planetHasRing: pu.uHasRing ? pu.uHasRing.value : null,
+        planetSunDirObj: f(pu.uSunDirObj && pu.uSunDirObj.value),
+        ringInner: pu.uRingInner ? +pu.uRingInner.value.toFixed(8) : null,
+        ringOuter: pu.uRingOuter ? +pu.uRingOuter.value.toFixed(8) : null,
+      };
+    },
+    // 临时改环参数做 A/B（只影响当前会话，不写回 cfg）。
+    // 例：setRing('土星', { ringInner: 1e3 }) 关掉环对行星的阴影，
+    //     setRing('土星', { eqR: 0 }) 关掉行星对环的本影。
+    setRing(name, patch) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p || !p.ring) return null;
+      const u = p.ring.material.uniforms;
+      const pu = p.mesh.material.uniforms;
+      if (patch.eqR !== undefined) u.uEqR.value = patch.eqR;
+      if (patch.exposure !== undefined) u.uExposure.value = patch.exposure;
+      if (patch.ambient !== undefined) u.uAmbient.value = patch.ambient;
+      if (patch.ringInner !== undefined) pu.uRingInner.value = patch.ringInner;
+      if (patch.ringOuter !== undefined) pu.uRingOuter.value = patch.ringOuter;
+      if (patch.hasRing !== undefined) pu.uHasRing.value = patch.hasRing;
+      if (patch.tauMinFilter !== undefined) {
+        u.uTau.value.minFilter = patch.tauMinFilter;
+        u.uTau.value.needsUpdate = true;
+      }
+      return this.ring(name);
+    },
     // 云层叠层探针：核对 uDeck/uHasMap 是否真的点亮，以及各参数当前值
     deck(name) {
       const p = planets.find(x => x.cfg.name === name);

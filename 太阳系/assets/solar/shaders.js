@@ -4,6 +4,8 @@
    ============================================================ */
 import * as THREE from "three";
 import { WHITE_TEX } from "./textures.js";
+import { kmToUnit } from "./config.js";
+import { getRingTextures } from "./ring-texture.js";
 
 /* ------------------------------------------------------------
    对数深度：与 three.js 内建材质使用同一编码。
@@ -70,6 +72,7 @@ export function makePlanetMaterial(cfg) {
   // 位图采样值即最终显示值，云层必须与位图在同一空间混合才不错色。
   // （uColorA/B/C 走 THREE.Color 会被转进线性工作空间，那是程序化分支的约定。）
   const deck = cfg.cloudDeck;
+  const ring = cfg.ring;
   const srgb = (hex) => new THREE.Vector3(
     ((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
 
@@ -94,6 +97,16 @@ export function makePlanetMaterial(cfg) {
       uDeckDrift: { value: deck ? deck.drift : 0 },
       // 扁球缩放补偿：mesh.scale.y=s 时预乘 (1,1/s²,1)，见顶点着色器注释
       uNScale:    { value: new THREE.Vector3(1, 1, 1) },
+      // 环投在本体上的阴影带（只有带环天体启用；见 ringTransmittance）
+      uHasRing:   { value: ring ? 1 : 0 },
+      uRingTau:   { value: ring ? getRingTextures().tauTex : WHITE_TEX },
+      uRingInner: { value: ring ? kmToUnit(ring.innerKm) : 0 },
+      uRingOuter: { value: ring ? kmToUnit(ring.outerKm) : 1 },
+      // 物体空间的太阳方向（未归一化，已含 scale.y 求逆），每帧由
+      // ring-shading.js 的 updateRingShading 写入
+      uSunDirObj: { value: new THREE.Vector3(0, 1, 0) },
+      // 几何球半径（物体空间）：扁球体取赤道半径，与 space.js 建几何的口径一致
+      uBodyR:     { value: cfg.shape ? kmToUnit(cfg.shape.equatorialKm) : cfg.radius },
     },
     vertexShader: /* glsl */ `
       uniform vec3 uNScale;
@@ -138,6 +151,12 @@ export function makePlanetMaterial(cfg) {
       uniform float uDeckFreq;
       uniform float uDeckBand;
       uniform float uDeckDrift;
+      uniform float uHasRing;
+      uniform sampler2D uRingTau;
+      uniform float uRingInner;
+      uniform float uRingOuter;
+      uniform float uBodyR;
+      uniform vec3 uSunDirObj;
 
       varying vec2 vUv;
       varying vec3 vPos;
@@ -147,6 +166,25 @@ export function makePlanetMaterial(cfg) {
 
       ${LOGDEPTH_PARS_FRAG}
       ${NOISE_GLSL}
+
+      // 环投在本体上的阴影：表面点朝太阳方向与环面（物体空间 y=0）求交，
+      // 交点落在环的内外缘之间时按 exp(−τ/μ0) 衰减直射光。
+      // 物体空间的 x/z 未被 scale.y 压缩，所以 length(h.xz) 就是到自转轴的真实距离。
+      // τ 纹理带完整 mip 链（ring-texture.js），掠射时自动降到粗层，不会混叠。
+      // 表面点用 normalize(vPos)*uBodyR 还原到球面上：vPos 是按三角面线性插值的，
+      // 落在弦上而不是球面上，贴近明暗界时阴影带边缘会跟着球面分段出现锯齿。
+      float ringTransmittance(vec3 p) {
+        if (uHasRing < 0.5) return 1.0;
+        float dy = uSunDirObj.y;
+        float t = -p.y / (abs(dy) < 1e-6 ? 1e-6 : dy);
+        vec3 h = p + t * uSunDirObj;
+        float r = length(h.xz);
+        float tau = texture2D(uRingTau, vec2((r - uRingInner) / (uRingOuter - uRingInner), 0.5)).r;
+        float mu0 = abs(dy) / length(uSunDirObj);
+        // t<=0：太阳与该点同侧，射线不穿过环面
+        return (t > 0.0 && r >= uRingInner && r <= uRingOuter)
+          ? exp(-tau / max(mu0, 1e-3)) : 1.0;
+      }
 
       void main() {
         vec3 p = normalize(vPos);
@@ -217,8 +255,8 @@ export function makePlanetMaterial(cfg) {
         vec3 L = normalize(-vWorldPos);
         float ndl = max(dot(normalize(vNormalW), L), 0.0);
 
-        // 柔化明暗交界
-        float lightAmt = pow(ndl, 0.62);
+        // 柔化明暗交界；环的阴影带只衰减直射光，不动环境项
+        float lightAmt = pow(ndl, 0.62) * ringTransmittance(normalize(vPos) * uBodyR);
 
         // 位图已是 display-referred sRGB（采样值即最终显示值），源图本身含接近
         // 255 的亮区，盘心总增益须 ≈1.0 才能原样复现、避免亮区裁剪；故取

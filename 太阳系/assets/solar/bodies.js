@@ -402,6 +402,8 @@ const JUPITER = defineBody({
    环：C 内缘 74,658 km 至 A 外缘 136,780 km；
        卡西尼缝 117,580–122,170 km；恩克缝约 133,590 km。
        环不透明度由 Voyager RSS τ(r) 实测剖面驱动（ring-profile.js）；
+       颗粒反照率与色度取 NSSDCA 分区值 + Estrada & Cuzzi 1996 的色度结论
+       （ring-texture.js）；光度学与阴影在 ring-shading.js / shaders.js。
        下列缝隙半径保留作参考模型，供测试交叉校验剖面数据。
    ============================================================ */
 const SATURN = defineBody({
@@ -426,7 +428,10 @@ const SATURN = defineBody({
   moons: 293, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 3497.898,
   // Solar System Scope 土星表面图（CC-BY 4.0，基于 NASA 数据，见 CREDITS.md）；
-  // NASA 无土星本体全球等距柱状真彩色产品，故采用此合规源。
+  // NASA 没有**官方**的土星本体全球等距柱状真彩色产品——PIA06193 是 126 帧
+  // 拼接的全盘视图，不是等距柱状图；故采用此合规源。
+  // （第三方确有基于 NASA 数据的无缝柱状图，如 Björn Jónsson 的 CC BY 3.0 版本，
+  //   换源属数据决策，需另行确认。）
   // 加载后 shader 以真实云带替代程序化带纹，下列底色仅作未加载兜底
   mapUrl: "assets/textures/saturn_2k.jpg",
   colorA: 0xe3cf9e, colorB: 0xb59a68, colorC: 0xfaf0d2,
@@ -435,6 +440,9 @@ const SATURN = defineBody({
   ring: {
     innerKm: 74658,
     outerKm: 136780,
+    // C/B 环边界（NSSDCA Saturnian Rings Fact Sheet：91,975 km）。
+    // 只供 ring-texture.js 的反照率剖面分界用；可见结构仍由实测 τ 决定。
+    cOuterKm: 91975,
     cassiniInnerKm: 117580,
     cassiniOuterKm: 122170,
     enckeKm: 133590,

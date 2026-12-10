@@ -12,7 +12,7 @@
 | mars_2k.jpg | USGS Astrogeology「Mars_Viking_MDIM21_ClrMosaic_global」，Viking 轨道器红/绿滤光片真彩色全球镶嵌图（1 km/px，由 232 m 原图降采样）；经 Wikimedia Commons 1920px 缩略图取得后重采样至 2048×1024，未做人工调色 | NASA / JPL / USGS Astrogeology Science Center | 公有领域 (PD-USGov) |
 | mercury_2k.jpg | USGS Astrogeology「Mercury MESSENGER MDIS Global Mosaic 250m」（2013-05 版，MDIS NAC/WAC 750 nm 单色全球镶嵌，250 m/px；官方声明 100% 覆盖，北极 90°N–82.5°N 与南极 90°S–85°S 由平均极区镶嵌补齐，其余缺口用高入射角影像垫底）。经 USGS planetarymaps WMS（`/maps/mercury/mercury_simp_cyl_quads.map`，图层 `MESSENGER_May2013`，SRS EPSG:4326）按 8 块 90°×90° 瓦片、每块 4096×4096（45.5 px/°）渲染后面积平均下采样至 2048×1024，未做人工调色 | USGS Astrogeology / MESSENGER Team / Arizona State University | 公有领域 (USGS) |
 | jupiter_2k.jpg | NASA/JPL/Space Science Institute「Cassini's Best Maps of Jupiter (Cylindrical Map)」PIA07782，Cassini ISS 窄角相机 2000-12 飞掠 750/451 nm 合成真彩色（色彩接近肉眼所见），3601×1801 降采样至 2048×1024 | NASA / JPL / Space Science Institute | 公有领域 (PD-USGov) |
-| saturn_2k.jpg | Solar System Scope「2k_saturn」土星表面图（基于 NASA 影像数据），2048×1024。NASA 无土星本体全球等距柱状真彩色产品，故采用此合规源 | Solar System Scope (https://www.solarsystemscope.com/textures/) | CC-BY 4.0 |
+| saturn_2k.jpg | Solar System Scope「2k_saturn」土星表面图（基于 NASA 影像数据），2048×1024。NASA 没有**官方**的土星本体全球等距柱状真彩色产品——PIA06193 是 126 帧拼接的全盘视图而非等距柱状图；第三方确有基于 NASA 数据的无缝柱状图（如 Björn Jónsson 的 CC BY 3.0 版本），但换源属数据决策，故仍采用此合规源 | Solar System Scope (https://www.solarsystemscope.com/textures/) | CC-BY 4.0 |
 | venus_2k.jpg | USGS Astrogeology「Venus Magellan Colorized Global Mosaic」雷达（SAR）地表反射率全球镶嵌。**金星被不透明云层包裹，光学相机拍不到地表，雷达是唯一权威全球地表产品**；USGS 为增强小尺度构造做了彩色化，**颜色为伪彩色而非真彩色**。经 USGS planetarymaps WMS（`/maps/venus/venus_simp_cyl_quads.map`，图层 `MAGELLAN_color`，SRS EPSG:4326）按 8 块 90°×90° 瓦片、每块 4096×4096（45.5 px/°）渲染后面积平均下采样至 2048×1024，未做人工调色。**渲染时叠加半透明程序化云层**（`bodies.js` 的 `cloudDeck`），以还原肉眼所见的云层外观 | NASA / JPL / USGS Astrogeology Science Center | 公有领域 (PD-USGov) |
 
 ## 土星环光学深度剖面（assets/data/saturn_ring_tau.csv）
@@ -24,6 +24,31 @@ Saturn ring tau(r): Voyager 1 RSS X-band occultation (1980-11-13), PDS VG_2803
 完整引用、测量方法（X 波段 3.6 cm，衍射校正）与处理文献
 （Marouf/Tyler/Rosen 1986；Zebker/Marouf/Tyler 1985）见 CSV 头部注释。
 由 `tools/bake_ring_profile.py` 确定性烘制为 `assets/solar/ring-profile.js`。
+
+## 土星环反照率与色度剖面（assets/solar/ring-texture.js）
+
+- 反照率（分区值）：NSSDCA *Saturnian Rings Fact Sheet*（NASA GSFC，2022-04-19 更新）
+  —— C 环 0.12–0.30、B 环 0.4–0.6、卡西尼缝 0.2–0.4、A 环 0.4–0.6。
+  事实表只给区间不给逐点剖面，实现上在每个环区两端取上下限做径向线性过渡，
+  环区边界处阶跃，卡西尼缝取区间中值 0.3。
+- 色度（定性结论）：Estrada & Cuzzi 1996, *Icarus* 122, 221
+  「Voyager Observations of the Color of Saturn's Rings」——
+  环整体为「极淡棕褐」（extremely pale tan），C 环与卡西尼缝比 A/B 环更中性，
+  且原文明确指出增强色图里 C 环「发蓝」是假象。故 A/B 环用极淡棕褐、
+  C 环与卡西尼缝过渡到中性灰，**不做偏蓝处理**。
+
+许可：NSSDCA 事实表为 NASA 公有领域；Estrada & Cuzzi 1996 为学术论文，
+此处只引用其定性结论，未使用其数据产品。
+
+口径说明：这是**分区标定**，不是实测径向色度剖面。Estrada & Cuzzi 1996 的
+I/F 径向剖面是逐点数据，如需逐点还原需另取数据源。
+
+## 土星环光度学（assets/solar/ring-shading.js）
+
+经典单次散射平板解（反射/透射），相函数取朗伯球；土星本体投在环上的本影/半影
+按扁球求交，环投在土星表面的阴影带按 exp(−τ/μ₀) 衰减直射光。
+**未建模**：多次散射（τ>1 的 B 环在单次散射下饱和，B/A 亮度比会小于真实）、
+冲日增亮、颗粒相函数细节、土星反照光对环的照明（仅常数环境项近似）。
 
 ## 天体物理参数（assets/solar/bodies.js）
 

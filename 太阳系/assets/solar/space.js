@@ -20,7 +20,7 @@ import {
 } from "./orbit-tess.js";
 import { makePose } from "./pose.js";
 import { attachBodyMap } from "./textures.js";
-import { RING_PROFILE } from "./ring-profile.js";
+import { makeRingMaterial } from "./ring-shading.js";
 import {
   LIMB_DARKENING, granuleFreq, supergranuleFreq,
   DIFF_ROTATION, CARRINGTON_DEG_PER_DAY,
@@ -305,38 +305,6 @@ function buildRing(cfg) {
   const ring = cfg.ring;
   const inner = kmToUnit(ring.innerKm);
   const outer = kmToUnit(ring.outerKm);
-  // 不透明度用 Voyager 1 RSS 实测 τ(r)（ring-profile.js，2048 texel ≈ 30 km/texel，
-  // 恩克缝 325 km 宽可分辨）；alpha = 1 − e^(−τ)，Beer–Lambert 透射。
-  // 卡西尼缝里的环let、恩克缝、C/B/A 环明暗比全部来自实测数据；
-  // 不再乘程序化 gap/edge 衰减——真实内外边缘与缝隙结构已经在 τ 里。
-  const TEXW = RING_PROFILE.samples;
-
-  // 生成环带剖面：颜色 + alpha 都烘进贴图
-  const data = new Uint8Array(TEXW * 4);
-  for (let i = 0; i < TEXW; i++) {
-    const t = i / (TEXW - 1);
-    const coverage = 1 - Math.exp(-RING_PROFILE.tau[i]);
-
-    // 颜色仍是温和程序化条带做反照率变化；缝隙处 coverage≈0，
-    // 任何颜色都被透明度隐藏，可见结构完全由实测 τ 决定
-    const bands = (Math.sin(t * 46.0) * 0.5 + 0.5) * 0.42
-                + (Math.sin(t * 118.0 + 1.7) * 0.5 + 0.5) * 0.26
-                + (Math.sin(t * 21.0 + 0.4) * 0.5 + 0.5) * 0.32;
-
-    const mixv = Math.min(1, bands);
-    data[i*4+0] = Math.min(255, (0x9c + (0xd8 - 0x9c) * mixv) * 0.92);
-    data[i*4+1] = Math.min(255, (0x82 + (0xc0 - 0x82) * mixv) * 0.92);
-    data[i*4+2] = Math.min(255, (0x62 + (0x98 - 0x62) * mixv) * 0.92);
-    data[i*4+3] = Math.round(255 * coverage);
-  }
-
-  const tex = new THREE.DataTexture(data, TEXW, 1, THREE.RGBAFormat);
-  tex.needsUpdate = true;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
 
   const rg = new THREE.RingGeometry(inner, outer, 256, 8);
 
@@ -352,15 +320,9 @@ function buildRing(cfg) {
   uv.needsUpdate = true;
   rg.rotateX(-Math.PI / 2);
 
-  const rm = new THREE.MeshBasicMaterial({
-    map: tex,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.95,
-    depthWrite: false,
-  });
-
-  return new THREE.Mesh(rg, rm);
+  // 材质：单次散射光度学 + 土星本影（ring-shading.js）；
+  // τ(r) 实测剖面与反照率/色度剖面在 ring-texture.js
+  return new THREE.Mesh(rg, makeRingMaterial(cfg));
 }
 
 /* ============================================================
