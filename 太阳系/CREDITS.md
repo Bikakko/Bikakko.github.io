@@ -15,6 +15,7 @@
 | saturn_2k.jpg | Solar System Scope「2k_saturn」土星表面图（基于 NASA 影像数据），2048×1024。NASA 没有**官方**的土星本体全球等距柱状真彩色产品——PIA06193 是 126 帧拼接的全盘视图而非等距柱状图；第三方确有基于 NASA 数据的无缝柱状图（如 Björn Jónsson 的 CC BY 3.0 版本），但换源属数据决策，故仍采用此合规源 | Solar System Scope (https://www.solarsystemscope.com/textures/) | CC-BY 4.0 |
 | venus_2k.jpg | USGS Astrogeology「Venus Magellan Colorized Global Mosaic」雷达（SAR）地表反射率全球镶嵌。**金星被不透明云层包裹，光学相机拍不到地表，雷达是唯一权威全球地表产品**；USGS 为增强小尺度构造做了彩色化，**颜色为伪彩色而非真彩色**。经 USGS planetarymaps WMS（`/maps/venus/venus_simp_cyl_quads.map`，图层 `MAGELLAN_color`，SRS EPSG:4326）按 8 块 90°×90° 瓦片、每块 4096×4096（45.5 px/°）渲染后面积平均下采样至 2048×1024，未做人工调色。**渲染时叠加半透明程序化云层**（`bodies.js` 的 `cloudDeck`），以还原肉眼所见的云层外观 | NASA / JPL / USGS Astrogeology Science Center | 公有领域 (PD-USGov) |
 | uranus_1k.png | NASA Science「Uranus 3D Model」（science.nasa.gov/resource/uranus-3d-model）发布的 `Uranus_1_51118.glb`（2023-09-09）内嵌贴图，glTF `baseColorTexture`，1024×512 等距柱状投影，原文件即 PNG。**未重采样、未调色、未转码：与 glb 内嵌字节逐位相同**（alpha 全 255，无透明区）。天王星没有基于观测的全球贴图——Voyager 2 1986-01 飞掠时太阳只照亮南半球，北半球从未被近距成像；此图是 NASA 官方发布的可渲染全球贴图。已核实朝向：图像顶行 = 北极、u 向东、首末列接缝差 0.12/255（无缝）。贴图里极区偏绿、赤道偏蓝，与 Irwin et al. 2024（*MNRAS* 527, 769：极区甲烷冰晶增强绿光反射）一致 | NASA Visualization Technology Applications and Development (VTAD) | 公有领域 (NASA)；遵循 NASA Images and Media Usage Guidelines |
+| neptune_1k.png | NASA Science「Neptune 3D Model」（science.nasa.gov/resource/neptune-3d-model）发布的 `Neptune_1_49528.glb`（2023-09-09）内嵌贴图，glTF `baseColorTexture`，1024×512 等距柱状投影，原文件即 PNG。**未重采样、未调色、未转码：与 glb 内嵌字节逐位相同**（alpha 全 255，无透明区）。已核实朝向：图像顶行 = 北极、u 向东、接缝最大亮度差 4.6/255（内部相邻列 3.0/255，同量级）。贴图内容与 Voyager 2 1989 实测吻合：大暗斑中心在南纬 18°（NSSDCA：20°S）、比周围暗约 12%（PIA01363：10%），暗斑南侧伴生白色甲烷冰卷云（PIA00052），南纬 55° 附近有第二个暗斑（Dark Spot 2）。**注意**：NASA 另有一份 `science.nasa.gov/3d-resources/neptune` 的 `Neptune.jpg`，官方明确标注为「Fictional. Texture created by Don Davis with cloud features. From the database of JPL/Caltech generated planetary maps」，**本项目未采用**；VTAD 这份 glb 的发布页没有虚构声明，且内容可与 Voyager 2 实测逐项对照 | NASA Visualization Technology Applications and Development (VTAD) | 公有领域 (NASA)；遵循 NASA Images and Media Usage Guidelines |
 
 ## 土星环光学深度剖面（assets/data/saturn_ring_tau.csv）
 
@@ -63,10 +64,14 @@ I/F 径向剖面是逐点数据，如需逐点还原需另取数据源。
   水星平均半径改用 IAU 2015 / JPL SSD Planetary Physical Parameters 的 2439.4 km
 - 自转 / 极轴：IAU WGCCRE 2015 / NAIF pck00011.tpc
   （太阳 BODY10，行星 BODY199..BODY899，月球 BODY301 为 2009 IAU 值）；
-  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（水星、月球、火星非零），
+  W 的周期项取 pck 的 `BODY*_NUT_PREC_PM`（水星、月球、火星、海王星非零），
   极轴周期项取 `BODY*_NUT_PREC_RA/DEC`（月球用 `BODY3_NUT_PREC_ANGLES`，
-  火星用 `BODY4_NUT_PREC_ANGLES`；pck 中 RA/DEC/PM 三组长度可以不同，
-  各自按下标对应 `ANGLES[i]`）
+  火星用 `BODY4_NUT_PREC_ANGLES`，海王星用 `BODY8_NUT_PREC_ANGLES`；
+  pck 中 RA/DEC/PM 三组长度可以不同，各自按下标对应 `ANGLES[i]`）。
+  **海王星特殊**：pck 里 `BODY899_POLE_RA/DEC` 的线性速率是 0，极轴进动
+  **全部**落在 `NUT_PREC_RA/DEC` 的那一个周期项里
+  （N = 357.85° + 52.316°/世纪·T），漏掉就等于极轴整体偏 0.51°（表面 220 km）、
+  转轴倾角从 28.318° 掉到 27.848°。
 - 形状（赤道/极半径）：NAIF pck00011.tpc 三轴 RADII
 - 太阳临边昏暗：Neckel & Labs 1994, Solar Physics 153, 91（可见光 550 nm 多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
 - 太阳较差自转：Snodgrass & Ulrich 1990, ApJ 351, 309（光球恒星自转 ω(φ)=14.713−2.396sin²φ−1.787sin⁴φ °/天）

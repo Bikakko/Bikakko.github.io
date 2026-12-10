@@ -95,13 +95,13 @@ test("自转角：周期项确实生效，量级符合 IAU BODY199 天平动", (
   assert.ok(close(at0 / DEG, want, 1e-9), `J2000 周期项 ${at0 / DEG} vs ${want}`);
 });
 
-test("自转角：只有水星、月球与火星带 pck 周期项，其余天体为空", () => {
+test("自转角：只有水星、月球、火星与海王星带 pck 周期项，其余天体为空", () => {
   for (const cfg of [SUN_CFG, MOON_CFG, ...PLANETS]) {
     const has = cfg.spin.periodicDeg !== undefined;
-    assert.equal(has, cfg.name === "水星" || cfg.name === "月球" || cfg.name === "火星",
+    assert.equal(has, ["水星", "月球", "火星", "海王星"].includes(cfg.name),
       `${cfg.name} W 周期项`);
-    // 共用角度的极轴周期项只有月球有（月球 RA/DEC 等长且同索引）
-    assert.equal(cfg.pole.periodicDeg !== undefined, cfg.name === "月球",
+    // 共用角度的极轴周期项只有月球与海王星有（两者 RA/DEC 都等长且同索引）
+    assert.equal(cfg.pole.periodicDeg !== undefined, cfg.name === "月球" || cfg.name === "海王星",
       `${cfg.name} 共用角度极轴周期项`);
     // 独立索引通道只有火星有（pck 中 RA 15 项 / DEC 20 项，长度不等）
     const indep = cfg.pole.periodicRaDeg !== undefined || cfg.pole.periodicDecDeg !== undefined;

@@ -60,8 +60,10 @@ const EXPECTED = {
     radiusKm: 24622, aAU: 30.06992276, e: 0.00859048,
     incDeg: 1.77004347, nodeDeg: 131.78422574,
     varpiDeg: 44.96476227, meanLonDeg: 304.87997031, orbitDays: 60189.0,
-    // IAU 2015 PCK 更新了 W 速率（旧值 536.3128492 对应 16.11 h）
-    obliquity: 27.848, rotationHours: 15.9663, retrograde: false,
+    // IAU 2015 PCK 更新了 W 速率（旧值 536.3128492 对应 16.11 h）。
+    // 倾角取 pck00011 BODY899 **完整模型**（线性项 + NUT_PREC_RA/DEC 周期项）的 J2000 值；
+    // 只用线性项会得到 27.848°，与 NSSDCA 事实表的 28.32° 不符（同一类错误见火星）
+    obliquity: 28.3181, rotationHours: 15.9663, retrograde: false,
   },
 };
 
@@ -149,6 +151,47 @@ test("火星周期项与 pck00011 BODY499_NUT_PREC_RA/DEC/PM 逐位一致", () =
   let dW = spinAngleRad(mars.spin, 0) - spinAngleRad(bare.spin, 0);
   dW = Math.atan2(Math.sin(dW), Math.cos(dW)) / DEG;
   assert.ok(Math.abs(dW) > 0.55 && Math.abs(dW) < 0.61, `W 偏置 ${dW}°`);
+});
+
+test("海王星周期项与 pck00011 BODY899_NUT_PREC_RA/DEC/PM 逐位一致", () => {
+  const nep = PLANETS.find(p => p.name === "海王星");
+  // pck 中 RA/DEC/PM 各只有 1 项且共用 BODY8_NUT_PREC_ANGLES[0]，
+  // 所以走共用角度的 periodicDeg（火星那种长度不等的情况才需要独立索引通道）。
+  assert.equal(nep.pole.periodicRaDeg, undefined);
+  assert.equal(nep.pole.periodicDecDeg, undefined);
+  assert.equal(nep.pole.periodicDeg.length, 1);
+  assert.equal(nep.spin.periodicDeg.length, 1);
+
+  const RATE = 52.316 / 36525;
+  assert.deepEqual(nep.pole.periodicDeg[0],
+    { raAmpDeg: 0.70, decAmpDeg: -0.51, phaseDeg: 357.85, rateDegPerDay: RATE });
+  assert.deepEqual(nep.spin.periodicDeg[0],
+    { ampDeg: -0.48, phaseDeg: 357.85, rateDegPerDay: RATE });
+  // pck 中 BODY899_POLE_RA/DEC 的线性速率是 0：海王星的极轴进动全在周期项里
+  assert.equal(nep.pole.raRatePerCentury, 0);
+  assert.equal(nep.pole.decRatePerCentury, 0);
+
+  // 漏掉周期项的后果：极轴方向偏 0.51°（表面 220 km），转轴倾角掉到 27.848°
+  const bare = {
+    ...nep,
+    pole: { ...nep.pole, periodicDeg: undefined },
+    spin: { ...nep.spin, periodicDeg: undefined },
+  };
+  const dPole = angularSeparationDeg(poleAt(nep, 0), poleAt(bare, 0));
+  assert.ok(dPole > 0.50 && dPole < 0.52, `极轴偏置 ${dPole}°`);
+  assert.ok(close(axisObliquityDeg(nep, 0), 28.3181, 1e-3), "完整模型 J2000 倾角");
+  assert.ok(close(axisObliquityDeg(bare, 0), 27.848, 1e-3), "只线性项的倾角");
+  // 倾角随历元缓慢变化：N 速率只有 52.316°/世纪，2050 年升到 28.357°
+  assert.ok(close(axisObliquityDeg(nep, 18262.5), 28.3568, 1e-3), "2050 年倾角");
+
+  // W 偏置随历元变号：1800 年 +0.460°、2000 年 +0.018°、2050 年 −0.195°
+  const dW = (days) => {
+    let d = spinAngleRad(nep.spin, days) - spinAngleRad(bare.spin, days);
+    return Math.atan2(Math.sin(d), Math.cos(d)) / DEG;
+  };
+  assert.ok(close(dW(-73050), 0.4596, 1e-3), `1800 年 W 偏置 ${dW(-73050)}`);
+  assert.ok(close(dW(0), 0.0180, 1e-3), `2000 年 W 偏置 ${dW(0)}`);
+  assert.ok(close(dW(18262.5), -0.1953, 1e-3), `2050 年 W 偏置 ${dW(18262.5)}`);
 });
 
 test("水星平均半径取 IAU 2015 的 2439.4 km，落在 pck 三轴半径之间", () => {

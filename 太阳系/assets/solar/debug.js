@@ -301,6 +301,31 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       if (patch.freq !== undefined) u.uDeckFreq.value = patch.freq;
       return this.deck(name);
     },
+    // 贴图开关探针：核对 uHasMap 是否真的点亮，以及位图是否已挂上。
+    // 外观审计要 A/B「贴图 vs 程序化兜底」的盘心颜色时用它临时关掉贴图。
+    map(name) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p) return null;
+      const u = p.mesh.material.uniforms;
+      if (!u || !u.uHasMap) return { name, map: false };
+      const t = u.uMap.value;
+      return {
+        name,
+        hasMap: u.uHasMap.value === 1,
+        url: p.cfg.mapUrl || null,
+        size: t && t.image ? [t.image.width, t.image.height] : null,
+      };
+    },
+    // 临时开关贴图做 A/B（只影响当前会话，不写回 cfg）。
+    // setMap('海王星', { on: false }) 走程序化兜底；{ on: true } 恢复位图。
+    setMap(name, patch) {
+      const p = planets.find(x => x.cfg.name === name);
+      if (!p) return null;
+      const u = p.mesh.material.uniforms;
+      if (!u || !u.uHasMap) return null;
+      if (patch.on !== undefined) u.uHasMap.value = patch.on ? 1 : 0;
+      return this.map(name);
+    },
     view() {
       const f = rig.getFocusTarget();
       return {

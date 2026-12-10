@@ -122,3 +122,61 @@ test("天王星：NASA 官方贴图的不变量（1024×512、无透明区、u �
   const span = Math.max(...rowL) - Math.min(...rowL);
   assert.ok(span < 40, `纬向亮度极差应保持「几乎无特征」（<40/255），实际 ${span.toFixed(1)}`);
 });
+
+test("海王星：NASA 官方贴图的不变量（1024×512、无透明区、u 向无缝、湛蓝、大暗斑在南纬）", () => {
+  const n = PLANETS.find((p) => p.name === "海王星");
+  assert.ok(n.mapUrl, "海王星应有 mapUrl（NASA 官方 Neptune 3D 模型内嵌贴图）");
+  const im = decodePng(readFileSync(fileURLToPath(new URL(`../${n.mapUrl}`, import.meta.url))));
+  assert.equal(im.w, 1024);
+  assert.equal(im.h, 512);
+
+  // 着色器只采 .rgb、不看 alpha：alpha 若有洞，洞里 rgb=0 会渲成黑块
+  if (im.ch === 4) {
+    for (let i = 3; i < im.data.length; i += 4) {
+      assert.equal(im.data[i], 255, `alpha 通道必须全不透明（像素 ${(i - 3) / 4}）`);
+    }
+  }
+
+  const lum = (x, y) => {
+    const i = (y * im.w + x) * im.ch;
+    return 0.2126 * im.data[i] + 0.7152 * im.data[i + 1] + 0.0722 * im.data[i + 2];
+  };
+
+  // u 向接缝：首列与末列的列均值差，须与内部相邻列的差同量级
+  const colMean = (x) => {
+    let r = 0, g = 0, b = 0;
+    for (let y = 0; y < im.h; y++) { const i = (y * im.w + x) * im.ch; r += im.data[i]; g += im.data[i + 1]; b += im.data[i + 2]; }
+    return [r / im.h, g / im.h, b / im.h];
+  };
+  const colDiff = (x0, x1) => { const a = colMean(x0), c = colMean(x1); return Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]); };
+  let worstInner = 0;
+  for (let x = 0; x < im.w - 1; x++) worstInner = Math.max(worstInner, colDiff(x, x + 1));
+  const seam = colDiff(0, im.w - 1);
+  assert.ok(seam <= worstInner + 0.5,
+    `u=0/1 接缝差 ${seam.toFixed(3)} 不应超过内部相邻列最大差 ${worstInner.toFixed(3)}`);
+
+  // 全局均值须是湛蓝（B > G > R），且明显比天王星更蓝更饱和
+  let r = 0, g = 0, b = 0;
+  const cnt = im.w * im.h;
+  for (let i = 0; i < im.data.length; i += im.ch) { r += im.data[i]; g += im.data[i + 1]; b += im.data[i + 2]; }
+  r /= cnt; g /= cnt; b /= cnt;
+  assert.ok(b > g && g > r, `海王星应为湛蓝（B>G>R），实际 RGB=(${r.toFixed(1)}, ${g.toFixed(1)}, ${b.toFixed(1)})`);
+  assert.ok(b > 200 && r < 135, `海王星应明显比天王星更蓝，实际 RGB=(${r.toFixed(1)}, ${g.toFixed(1)}, ${b.toFixed(1)})`);
+
+  // 大暗斑（Voyager 2 实测：中心约 20°S，比周围暗约 10%）。
+  // 贴图里最暗的 9×9 邻域必须落在南半球低纬，且比该行均值暗 8–25 级。
+  const rowMean = [];
+  for (let y = 0; y < im.h; y++) { let s = 0; for (let x = 0; x < im.w; x++) s += lum(x, y); rowMean.push(s / im.w); }
+  let best = { d: -1, y: -1, x: -1 };
+  for (let y = 8; y < im.h - 8; y++) {
+    for (let x = 0; x < im.w; x++) {
+      let s = 0, k = 0;
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { s += lum((x + dx + im.w) % im.w, y + dy); k++; }
+      const d = rowMean[y] - s / k;
+      if (d > best.d) best = { d, y, x };
+    }
+  }
+  const lat = 90 - (best.y + 0.5) / im.h * 180;
+  assert.ok(lat < -10 && lat > -30, `大暗斑应在南纬 10–30°，实际 ${lat.toFixed(1)}°`);
+  assert.ok(best.d > 8 && best.d < 25, `大暗斑深度应在 8–25 级（实测约 10%），实际 ${best.d.toFixed(1)}`);
+});
