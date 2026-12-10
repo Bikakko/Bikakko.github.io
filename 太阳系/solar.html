@@ -178,7 +178,11 @@
     font-size: 14px; font-weight: 600; color: #fff;
     letter-spacing: 0.1em; margin-bottom: 6px;
   }
-  .info .k, .state .k { color: #6d7c9e; display: inline-block; width: 52px; }
+  /* 信息卡标签列要容得下最长的 4 字标签（「质量/地球」「平均直径」「赤道周长」
+     「平均密度」「自转周期」「轨道倾角」），否则窄列会把标签挤到换行、
+     数值与标签错位；单位留给数值那一列，标签本身不重复。 */
+  .info .k { color: #6d7c9e; display: inline-block; width: 62px; }
+  .state .k { color: #6d7c9e; display: inline-block; width: 52px; }
   .info .v, .state .v { color: #ffd9a0; }
 
   /* 位置是时间抽屉里的二级开关：收起时只占一行，展开后由 .tp 统一滚动 */
@@ -458,9 +462,9 @@
     .hud { left: 14px; top: 12px; font-size: 11px; }
     .hud .brand { font-size: 14px; }
     .tip { right: 12px; bottom: 12px; font-size: 10px; }
-    .right { right: 12px; top: 12px; bottom: 48px; width: 164px; gap: 8px; }
+    .right { right: 12px; top: 12px; bottom: 48px; width: 186px; gap: 8px; }
     .info { font-size: 10px; }
-    .info .k { width: 46px; }
+    .info .k { width: 54px; }
     .state { font-size: 10px; }
     .state-head { font-size: 10px; padding: 3px 6px; }
     .state .k { width: 40px; }
@@ -476,7 +480,7 @@
   /* 320px 宽的机器上，11px 的时钟行会把 HUD 顶到卡片列底下：再收一号字 */
   @media (max-width: 360px) {
     .hud { font-size: 10px; }
-    .info .k { width: 42px; }
+    .info .k { width: 50px; }
   }
 </style>
 </head>
@@ -577,9 +581,19 @@
       <div><span class="k">类型</span><span class="v" id="infoType">—</span></div>
       <div><span class="k">半长轴</span><span class="v" id="infoDist">—</span></div>
       <div><span class="k">偏心率</span><span class="v" id="infoEcc">—</span></div>
-      <div><span class="k">周期</span><span class="v" id="infoPeriod">—</span></div>
+      <div><span class="k">公转周期</span><span class="v" id="infoPeriod">—</span></div>
+      <div><span class="k">自转周期</span><span class="v" id="infoRotation">—</span></div>
+      <div><span class="k">自转方向</span><span class="v" id="infoSpinDir">—</span></div>
       <div><span class="k">卫星</span><span class="v" id="infoMoons">—</span></div>
       <div><span class="k">质量</span><span class="v" id="infoMass">—</span></div>
+      <div><span class="k">质量/地球</span><span class="v" id="infoMassRel">—</span></div>
+      <div><span class="k">平均直径</span><span class="v" id="infoScale">—</span></div>
+      <div><span class="k">赤道周长</span><span class="v" id="infoEquator">—</span></div>
+      <div><span class="k">扁率</span><span class="v" id="infoFlat">—</span></div>
+      <div><span class="k">表面积</span><span class="v" id="infoArea">—</span></div>
+      <div><span class="k">体积</span><span class="v" id="infoVol">—</span></div>
+      <div><span class="k">平均密度</span><span class="v" id="infoDensity">—</span></div>
+      <div><span class="k">赤道重力</span><span class="v" id="infoGravity">—</span></div>
       <div><span class="k">轨道倾角</span><span class="v" id="infoInc">—</span></div>
       <div id="infoBaryRow" style="display:none"><span class="k">质心偏移</span><span class="v" id="infoBary">—</span></div>
     </div>

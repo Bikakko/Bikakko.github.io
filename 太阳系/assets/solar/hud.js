@@ -14,26 +14,36 @@ import {
 import { advancedSimDays } from "./light-math.js";
 import { SUN_CFG, EARTH_CFG, EARTH_MASS_KG } from "./bodies.js";
 import {
+  diameterLine, equatorLine, flatteningLine, areaLine, volumeLine,
+  densityLine, gravityLine, fmtRotation, spinDirectionLine,
+} from "./scale-math.js";
+import {
   utcMsToTTDays, ttDaysToUtcMs, civilParts, formatOffset, weekdayName,
 } from "./ephemeris-time.js";
 
 /* 质量 → 信息卡文案。纯函数，不碰 DOM，便于直接测试。
-   主文案是 kg 科学计数法（保留 5 位有效数字），副文案是相对地球的倍数。
-   地球本身只显示「1 M⊕」不重复 1.0000；太阳与木星这类大质量天体
-   用千倍以上的「万 M⊕」更易读，但为保持口径统一仍用 M⊕ 加千分位。 */
-export function formatMass(kg, { isEarth = false } = {}) {
+   遵循信息卡「一行一个量」的约定：这里只出 kg 科学计数法（5 位有效数字），
+   相对地球的倍数另起一行由 massRatioLine 负责，避免两个量挤在一行折行。 */
+export function formatMass(kg) {
   if (!Number.isFinite(kg) || kg <= 0) return "—";
   const exp = Math.floor(Math.log10(kg));
   const mant = kg / 10 ** exp;
-  const main = `${mant.toFixed(4)}×10^${exp} kg`;
-  if (isEarth) return `${main}（1 M⊕，含月球）`;
+  return `${mant.toFixed(4)}×10^${exp} kg`;
+}
+
+/* 质量相对地球的倍数。地球本身取地月系合计，故注明「含月球」；
+   不重复显示 1.0000，直接写「1 M⊕」。 */
+export function massRatioLine(kg, { isEarth = false } = {}) {
+  if (!Number.isFinite(kg) || kg <= 0) return "—";
   const rel = kg / EARTH_MASS_KG;
-  const relText = rel >= 1000
+  // 地球自身正好是基准，写「1 M⊕」而不是「1.00 M⊕」
+  if (isEarth) return "1 M⊕（含月球）";
+  const text = rel >= 1000
     ? `${rel.toLocaleString("en-US", { maximumFractionDigits: 0 })} M⊕`
     : rel >= 1
       ? `${rel.toFixed(2)} M⊕`
       : `${rel.toFixed(4)} M⊕`;
-  return `${main}（${relText}）`;
+  return text;
 }
 
 // 倍率 → HUD 文案。数值即「每真实秒推进多少模拟秒」。
@@ -68,6 +78,16 @@ export function createHud({ onHome, onEpoch }) {
   const infoPeriod = document.getElementById("infoPeriod");
   const infoMoons = document.getElementById("infoMoons");
   const infoMass = document.getElementById("infoMass");
+  const infoMassRel = document.getElementById("infoMassRel");
+  const infoScale = document.getElementById("infoScale");
+  const infoEquator = document.getElementById("infoEquator");
+  const infoFlat = document.getElementById("infoFlat");
+  const infoArea = document.getElementById("infoArea");
+  const infoVol = document.getElementById("infoVol");
+  const infoDensity = document.getElementById("infoDensity");
+  const infoGravity = document.getElementById("infoGravity");
+  const infoRotation = document.getElementById("infoRotation");
+  const infoSpinDir = document.getElementById("infoSpinDir");
   const infoInc = document.getElementById("infoInc");
   const infoBaryRow = document.getElementById("infoBaryRow");
   const infoBary = document.getElementById("infoBary");
@@ -86,10 +106,20 @@ export function createHud({ onHome, onEpoch }) {
     infoPeriod.textContent = cfg.periodLabel || (cfg.orbitDays >= 365.25
       ? `${(cfg.orbitDays / 365.25).toFixed(2)} 年`
       : `${cfg.orbitDays.toFixed(2)} 天`);
+    infoRotation.textContent = fmtRotation(cfg);
+    infoSpinDir.textContent = spinDirectionLine(cfg);
     infoMoons.textContent = cfg.moons > 0
       ? `${cfg.moons} 颗${cfg.moonsAsOf ? `（${cfg.moonsAsOf}）` : ""}`
       : "无";
-    infoMass.textContent = formatMass(cfg.massKg, { isEarth: cfg === EARTH_CFG });
+    infoMass.textContent = formatMass(cfg.massKg);
+    infoMassRel.textContent = massRatioLine(cfg.massKg, { isEarth: cfg === EARTH_CFG });
+    infoScale.textContent = diameterLine(cfg);
+    infoEquator.textContent = equatorLine(cfg);
+    infoFlat.textContent = flatteningLine(cfg);
+    infoArea.textContent = areaLine(cfg, EARTH_CFG);
+    infoVol.textContent = volumeLine(cfg, EARTH_CFG);
+    infoDensity.textContent = densityLine(cfg);
+    infoGravity.textContent = gravityLine(cfg);
     infoInc.textContent = cfg.incLabel || `${Math.abs(cfg.incDeg).toFixed(3)}°`;
     infoBaryRow.style.display = cfg === SUN_CFG ? "" : "none";
     infoEl.classList.add("on");

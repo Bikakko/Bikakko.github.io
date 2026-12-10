@@ -12,7 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PLANETS, MOON_CFG, SUN_CFG, EARTH_CFG, EARTH_MASS_KG } from "../assets/solar/bodies.js";
-import { formatMass } from "../assets/solar/hud.js";
+import { formatMass, massRatioLine } from "../assets/solar/hud.js";
 
 // JPL SSD Planetary Physical Parameters 的 Mass 列，原文数值（×10^24 kg）。
 // 地球例外：JPL 表的 Earth 5.97217 是不含月球的本体，程序用 EMB 合计。
@@ -97,26 +97,40 @@ test("月球 massRatio（相对地月系）与 massKg 同口径", () => {
   assert.ok(Math.abs(rel) < 1e-5, `massRatio 应等于 M☾/M_EMB，实测差 ${rel}`);
 });
 
-/* ---------- 信息卡文案 ---------- */
+/* ---------- 信息卡文案（一行一个量：kg 与相对地球倍数分两行） ---------- */
 
-test("formatMass 输出科学计数法 + 相对地球倍数", () => {
-  assert.equal(formatMass(SUN_CFG.massKg), "1.9884×10^30 kg（328,901 M⊕）");
-  assert.equal(formatMass(byName("木星").massKg), "1.8981×10^27 kg（313.97 M⊕）");
-  assert.equal(formatMass(MOON_CFG.massKg), "7.3458×10^22 kg（0.0122 M⊕）");
+test("formatMass 只输出 kg 科学计数法，不再拼相对倍数", () => {
+  assert.equal(formatMass(SUN_CFG.massKg), "1.9884×10^30 kg");
+  assert.equal(formatMass(byName("木星").massKg), "1.8981×10^27 kg");
+  assert.equal(formatMass(MOON_CFG.massKg), "7.3458×10^22 kg");
+  assert.equal(formatMass(EARTH_CFG.massKg), "6.0456×10^24 kg");
+  // 行内不应出现相对倍数或「含月球」标注
+  for (const b of ALL) {
+    const t = formatMass(b.massKg);
+    assert.ok(!t.includes("M⊕") && !t.includes("含月球"),
+      `${b.name} 质量行应只有 kg：${t}`);
+  }
 });
 
-test("formatMass 对地球单独标注「含月球」，不重复 1.0000", () => {
-  const t = formatMass(EARTH_CFG.massKg, { isEarth: true });
-  assert.equal(t, "6.0456×10^24 kg（1 M⊕，含月球）");
+test("massRatioLine 单独一行给相对地球倍数", () => {
+  assert.equal(massRatioLine(SUN_CFG.massKg), "328,901 M⊕");
+  assert.equal(massRatioLine(byName("木星").massKg), "313.97 M⊕");
+  assert.equal(massRatioLine(MOON_CFG.massKg), "0.0122 M⊕");
 });
 
-test("formatMass 相对倍数与 massKg 比值一致", () => {
+test("massRatioLine 对地球只标「含月球」，不重复 1.0000", () => {
+  assert.equal(massRatioLine(EARTH_CFG.massKg, { isEarth: true }), "1 M⊕（含月球）");
+  // 地球本身不注明时就是 1 M⊕
+  assert.equal(massRatioLine(EARTH_CFG.massKg), "1.00 M⊕");
+});
+
+test("massRatioLine 相对倍数与 massKg 比值一致", () => {
   for (const b of ALL) {
     if (b === EARTH_CFG) continue;
     const rel = b.massKg / EARTH_MASS_KG;
-    const text = formatMass(b.massKg);
-    const m = text.match(/（([\d,.]+) M⊕）/);
-    assert.ok(m, `${b.name} 文案应含相对地球倍数：${text}`);
+    const text = massRatioLine(b.massKg);
+    const m = text.match(/^([\d,.]+) M⊕$/);
+    assert.ok(m, `${b.name} 文案应形如「N M⊕」：${text}`);
     const shown = Number(m[1].replace(/,/g, ""));
     // 文案按量级取 0/2/4 位小数，允许的舍入误差随之变化
     const tol = rel >= 1000 ? 0.5 : rel >= 1 ? 0.005 : 0.00005;
@@ -125,8 +139,9 @@ test("formatMass 相对倍数与 massKg 比值一致", () => {
   }
 });
 
-test("formatMass 对非正与非有限值返回占位符", () => {
+test("formatMass / massRatioLine 对非正与非有限值返回占位符", () => {
   for (const bad of [NaN, Infinity, -Infinity, 0, -1, undefined, null]) {
-    assert.equal(formatMass(bad), "—", `输入 ${bad} 应返回占位符`);
+    assert.equal(formatMass(bad), "—", `formatMass(${bad}) 应返回占位符`);
+    assert.equal(massRatioLine(bad), "—", `massRatioLine(${bad}) 应返回占位符`);
   }
 });
