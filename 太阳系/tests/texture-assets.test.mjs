@@ -1,12 +1,51 @@
 /* ============================================================
-   贴图资产回归：mapUrl 必须指向真实存在的 JPEG 成品
+   贴图资产回归：mapUrl 必须指向真实存在的 JPEG / PNG 成品
    防止「代码挂了贴图、文件却没进仓库」的静默回退。
+   天王星额外锁定资产本身的不变量（尺寸 / 无透明区 / u 向无缝 / 淡青均值）。
    ============================================================ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { PLANETS, MOON_CFG, SUN_CFG } from "../assets/solar/bodies.js";
+
+const JPEG_MAGIC = [0xff, 0xd8, 0xff];
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** 极简 PNG 解码（8bit、非隔行、灰度/RGB/RGBA），只为在测试里核对贴图不变量。 */
+function decodePng(buf) {
+  let q = 8, w = 0, h = 0, ct = 0, bd = 0;
+  const idat = [];
+  while (q < buf.length) {
+    const len = buf.readUInt32BE(q), type = buf.toString("ascii", q + 4, q + 8);
+    const d = buf.subarray(q + 8, q + 8 + len);
+    if (type === "IHDR") { w = d.readUInt32BE(0); h = d.readUInt32BE(4); bd = d[8]; ct = d[9]; }
+    else if (type === "IDAT") idat.push(d);
+    else if (type === "IEND") break;
+    q += 12 + len;
+  }
+  assert.equal(bd, 8, "只支持 8bit");
+  const ch = { 0: 1, 2: 3, 4: 2, 6: 4 }[ct];
+  assert.ok(ch, `不支持的 colorType ${ct}`);
+  const raw = inflateSync(Buffer.concat(idat)), st = w * ch, out = Buffer.alloc(h * st);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (st + 1)], s = y * (st + 1) + 1, dd = y * st;
+    for (let x = 0; x < st; x++) {
+      const a = x >= ch ? out[dd + x - ch] : 0;
+      const b = y > 0 ? out[dd - st + x] : 0;
+      const c = x >= ch && y > 0 ? out[dd - st + x - ch] : 0;
+      let v = raw[s + x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      out[dd + x] = v & 255;
+    }
+  }
+  return { w, h, ch, data: out };
+}
 
 test("地球与月球已挂接位图", () => {
   assert.ok(PLANETS.find((p) => p.name === "地球").mapUrl, "地球应有 mapUrl");
@@ -24,7 +63,7 @@ test("金星：雷达地表贴图 + 云层叠层参数成对出现", () => {
   assert.ok(Number.isInteger(d.color) && d.color >= 0 && d.color <= 0xffffff, "云层色须为 0xRRGGBB");
 });
 
-test("每个 mapUrl 指向真实存在的 JPEG 成品（>10KB，FFD8FF 魔数）", () => {
+test("每个 mapUrl 指向真实存在的 JPEG / PNG 成品（>10KB，文件魔数校验）", () => {
   const withMap = [...PLANETS, MOON_CFG, SUN_CFG].filter((c) => c.mapUrl);
   assert.ok(withMap.length >= 2);
   for (const cfg of withMap) {
@@ -32,7 +71,54 @@ test("每个 mapUrl 指向真实存在的 JPEG 成品（>10KB，FFD8FF 魔数）
     const path = fileURLToPath(new URL(`../${cfg.mapUrl}`, import.meta.url));
     const st = statSync(path);
     assert.ok(st.size > 10240, `${cfg.name} 贴图过小：${st.size} B`);
-    const head = readFileSync(path).subarray(0, 3);
-    assert.deepEqual([...head], [0xff, 0xd8, 0xff], `${cfg.name} 应为 JPEG`);
+    const head = [...readFileSync(path).subarray(0, 8)];
+    const isJpeg = JPEG_MAGIC.every((b, i) => head[i] === b);
+    const isPng = PNG_MAGIC.every((b, i) => head[i] === b);
+    assert.ok(isJpeg || isPng, `${cfg.name} 应为 JPEG 或 PNG`);
   }
+});
+
+test("天王星：NASA 官方贴图的不变量（1024×512、无透明区、u 向无缝、淡青）", () => {
+  const u = PLANETS.find((p) => p.name === "天王星");
+  assert.ok(u.mapUrl, "天王星应有 mapUrl（NASA 官方 Uranus 3D 模型内嵌贴图）");
+  const im = decodePng(readFileSync(fileURLToPath(new URL(`../${u.mapUrl}`, import.meta.url))));
+  assert.equal(im.w, 1024);
+  assert.equal(im.h, 512);
+
+  // 着色器只采 .rgb、不看 alpha：alpha 若有洞，洞里 rgb=0 会渲成黑块
+  if (im.ch === 4) {
+    for (let i = 3; i < im.data.length; i += 4) {
+      assert.equal(im.data[i], 255, `alpha 通道必须全不透明（像素 ${(i - 3) / 4}）`);
+    }
+  }
+
+  // u 向接缝：首列与末列的列均值差，须与内部相邻列的差同量级
+  const colMean = (x) => {
+    let r = 0, g = 0, b = 0;
+    for (let y = 0; y < im.h; y++) { const i = (y * im.w + x) * im.ch; r += im.data[i]; g += im.data[i + 1]; b += im.data[i + 2]; }
+    return [r / im.h, g / im.h, b / im.h];
+  };
+  const colDiff = (x0, x1) => { const a = colMean(x0), c = colMean(x1); return Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]); };
+  let worstInner = 0;
+  for (let x = 0; x < im.w - 1; x++) worstInner = Math.max(worstInner, colDiff(x, x + 1));
+  const seam = colDiff(0, im.w - 1);
+  assert.ok(seam <= worstInner + 0.5,
+    `u=0/1 接缝差 ${seam.toFixed(3)} 不应超过内部相邻列最大差 ${worstInner.toFixed(3)}`);
+
+  // 全局均值须是淡青（B > G > R），且三通道都在中高亮度区
+  let r = 0, g = 0, b = 0;
+  const n = im.w * im.h;
+  for (let i = 0; i < im.data.length; i += im.ch) { r += im.data[i]; g += im.data[i + 1]; b += im.data[i + 2]; }
+  r /= n; g /= n; b /= n;
+  assert.ok(b > g && g > r, `天王星应为淡青（B>G>R），实际 RGB=(${r.toFixed(1)}, ${g.toFixed(1)}, ${b.toFixed(1)})`);
+  assert.ok(r > 120 && b < 220, `亮度应在淡青区间，实际 RGB=(${r.toFixed(1)}, ${g.toFixed(1)}, ${b.toFixed(1)})`);
+  // 「几乎无特征」：全图亮度极差不能大到出现云斑
+  const rowL = [];
+  for (let y = 0; y < im.h; y += 16) {
+    let acc = 0;
+    for (let x = 0; x < im.w; x++) { const i = (y * im.w + x) * im.ch; acc += 0.2126 * im.data[i] + 0.7152 * im.data[i + 1] + 0.0722 * im.data[i + 2]; }
+    rowL.push(acc / im.w);
+  }
+  const span = Math.max(...rowL) - Math.min(...rowL);
+  assert.ok(span < 40, `纬向亮度极差应保持「几乎无特征」（<40/255），实际 ${span.toFixed(1)}`);
 });
