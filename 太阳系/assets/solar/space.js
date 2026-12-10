@@ -116,22 +116,31 @@ function buildSun(sunUniforms, sunGroup) {
   const mat = new THREE.ShaderMaterial({
     uniforms: sunUniforms,
     vertexShader: /* glsl */ `
-      varying vec3 vN;
       varying vec3 vPos;
+      varying vec3 vView;
+      varying vec3 vCenter;
+      varying float vRadius;
       ${LOGDEPTH_PARS_VERT}
       void main() {
-        vN = normalize(normalMatrix * normal);
         vPos = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vView = mv.xyz;
+        // 太阳是球体（pck BODY10 无扁率）：球心 = 局部原点，半径 = 均匀缩放 × 几何半径。
+        // 这两个量供片元里解析求 μ 用，避免依赖网格法线插值。
+        vCenter = modelViewMatrix[3].xyz;
+        vRadius = length(modelViewMatrix[0].xyz) * ${SUN_CFG.radius.toFixed(8)};
+        gl_Position = projectionMatrix * mv;
         ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uProx;   // 0 = 远观, 1 = 贴近（由主循环按相机距离写入）
-      uniform float uSimTime; // 模拟时间（天），驱动较差自转
-      varying vec3 vN;
+      uniform vec4 uDrift;   // xy = 两路漂移时间（天），zw = 交叉淡化权重（和恒为 1）
       varying vec3 vPos;
+      varying vec3 vView;
+      varying vec3 vCenter;
+      varying float vRadius;
       ${LOGDEPTH_PARS_FRAG}
       ${NOISE_GLSL}
 
@@ -141,6 +150,14 @@ function buildSun(sunUniforms, sunGroup) {
         return vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
       }
 
+      // 两路漂移图案按权重混合。线性混合会让对比度在权重各半时掉到 0.707，
+      // 除以 sqrt(w0²+w1²) 把方差补回来，图案翻新时不会出现明暗呼吸。
+      float blendDrift(vec3 a, vec3 b, float freq, vec3 off, int oct) {
+        float n = uDrift.z * fbm3(a * freq + off, oct) + uDrift.w * fbm3(b * freq + off, oct);
+        float k = inversesqrt(uDrift.z * uDrift.z + uDrift.w * uDrift.w);
+        return (n - 0.5) * k + 0.5;
+      }
+
       void main() {
         vec3 sp = normalize(vPos);                  // 单位球面采样方向
         float lat = asin(clamp(sp.y, -1.0, 1.0));   // 日面纬度（弧度）
@@ -148,18 +165,21 @@ function buildSun(sunUniforms, sunGroup) {
         // Snodgrass & Ulrich 1990 恒星较差自转 ω(φ)=A+B·sin²φ+C·sin⁴φ（度/天）
         float omega = ${DIFF_ROTATION.A} + ${DIFF_ROTATION.B} * s2 + ${DIFF_ROTATION.C} * s2 * s2;
         // 刚体 frame 以 Carrington 平均率自转；叠加 (ω_mean−ω(φ))·t 漂移，
-        // 使表面特征合成出真实纬度依赖自转（赤道 14.713、极区 10.530°/天）
-        float drift = (${CARRINGTON_DEG_PER_DAY} - omega) * uSimTime * 0.0174532925;
-        vec3 sp2 = rotY(sp, drift);
+        // 使表面特征合成出真实纬度依赖自转（赤道 14.713、极区 10.530°/天）。
+        // 漂移时间由 CPU 限制在 ±T/2 内（见 solar-physics.js driftPhases），
+        // 图案按寿命翻新，剪切不会随模拟时间无界累积。
+        float rate = (${CARRINGTON_DEG_PER_DAY} - omega) * 0.0174532925;
+        vec3 spA = rotY(sp, rate * uDrift.x);
+        vec3 spB = rotY(sp, rate * uDrift.y);
 
         // 超米粒组织 ~30000 km（频率 = R☉/尺度），缓慢对流流动
-        float superg = fbm3(sp2 * ${supergranuleFreq().toFixed(3)} + vec3(0.0, uTime * 0.01, 0.0), 4);
+        float superg = blendDrift(spA, spB, ${supergranuleFreq().toFixed(3)}, vec3(0.0, uTime * 0.01, 0.0), 4);
         float heat = superg;
 
         // 米粒组织 ~1000 km：仅贴近时计算（远观太阳是个点，无需高频细节）
         if (uProx > 0.0) {
-          float gran = fbm3(sp2 * ${granuleFreq().toFixed(3)} + vec3(uTime * 0.02, 0.0, 0.0), 4);
-          float fine = fbm3(sp2 * ${(granuleFreq() * 2.5).toFixed(3)} - vec3(0.0, uTime * 0.03, 0.0), 3);
+          float gran = blendDrift(spA, spB, ${granuleFreq().toFixed(3)}, vec3(uTime * 0.02, 0.0, 0.0), 4);
+          float fine = blendDrift(spA, spB, ${(granuleFreq() * 2.5).toFixed(3)}, -vec3(0.0, uTime * 0.03, 0.0), 3);
           heat = mix(heat, gran, 0.55 * uProx);
           heat += (fine - 0.5) * 0.25 * uProx;
         }
@@ -177,10 +197,15 @@ function buildSun(sunUniforms, sunGroup) {
         // 软过曝 tone-map 保住层次而不是死白；越近越亮
         vec3 outc = vec3(1.0) - exp(-col * (2.4 + 0.9 * uProx) * 1.4);
 
-        // 临边昏暗：Neckel & Labs 1994 可见光 I(μ)/I(1)=a0+a1·μ+a2·μ²，
-        // 边缘 μ=0 处约为中心 30%。μ 为视线与法线夹角余弦，是内禀属性，
-        // 不随相机距离改变。tone-map 后乘 limb 以忠实保留真实强度比。
-        float mu = clamp(dot(normalize(vN), vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
+        // 临边昏暗：Cox (2000) Allen's AQ 550 nm，I(μ)/I(1)=a0+a1·μ+a2·μ²，
+        // 边缘 μ=0 处约为中心 30%。
+        // μ 必须用真实视线夹角，而不是视空间法线的 z 分量——后者等于假设观察者
+        // 在无穷远。相机贴近时可见日面边缘是视线与球面相切处，那里 N·V 仍为 0，
+        // 但法线 z 分量是 1/d，会把边缘算亮（d=1.05 R☉ 时偏亮 226%）。
+        // 这里解析求解：h 为球心到视线的垂距，μ = sqrt(1 − (h/R)²)。
+        vec3 D = normalize(vView);                       // 相机在视图空间原点
+        vec3 perp = vCenter - D * dot(D, vCenter);       // 球心到视线的垂线
+        float mu = sqrt(max(0.0, 1.0 - dot(perp, perp) / (vRadius * vRadius)));
         float limb = ${LIMB_DARKENING.a0} + ${LIMB_DARKENING.a1} * mu + ${LIMB_DARKENING.a2} * mu * mu;
         outc *= limb;
 
@@ -362,7 +387,11 @@ export function createSpace(scene, renderer) {
   const stars = buildStars(renderer);
   scene.add(stars.points);
 
-  const sunUniforms = { uTime: { value: 0 }, uProx: { value: 0 }, uSimTime: { value: 0 } };
+  // uDrift：两路漂移时间（天）+ 交叉淡化权重，由 main.js 按模拟时间与倍速写入
+  const sunUniforms = {
+    uTime: { value: 0 }, uProx: { value: 0 },
+    uDrift: { value: new THREE.Vector4(0, 0, 1, 0) },
+  };
   const sunGroup = new THREE.Group();
   const sunMesh = buildSun(sunUniforms, sunGroup);
   // 太阳与行星同构：参与点选、聚焦与信息卡

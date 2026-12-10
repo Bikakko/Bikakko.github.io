@@ -73,9 +73,10 @@ I/F 径向剖面是逐点数据，如需逐点还原需另取数据源。
   （N = 357.85° + 52.316°/世纪·T），漏掉就等于极轴整体偏 0.51°（表面 220 km）、
   转轴倾角从 28.318° 掉到 27.848°。
 - 形状（赤道/极半径）：NAIF pck00011.tpc 三轴 RADII
-- 太阳临边昏暗：Neckel & Labs 1994, Solar Physics 153, 91（可见光 550 nm 多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
+- 太阳临边昏暗：Cox (2000) Allen's Astrophysical Quantities 第 4 版表 14.7（可见光 550 nm 二阶多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
 - 太阳较差自转：Snodgrass & Ulrich 1990, ApJ 351, 309（光球恒星自转 ω(φ)=14.713−2.396sin²φ−1.787sin⁴φ °/天）
 - 米粒组织尺度：米粒 ~1000 km、超米粒 ~30000 km（OpenStax Astronomy 15.1 / Las Cumbres Observatory）
+- 太阳表面图案寿命：超米粒 ~24 h（与米粒 8–20 min 同源），用于限定较差自转漂移的累积范围
 
 太阳表面物理常数集中在 `assets/solar/solar-physics.js`，由 `tests/solar-physics.test.mjs` 锁定。
 

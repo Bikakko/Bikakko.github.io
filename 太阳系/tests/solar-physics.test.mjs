@@ -5,12 +5,13 @@ import {
   GRANULE_KM, SUPERGRANULE_KM, granuleFreq, supergranuleFreq,
   DIFF_ROTATION, CARRINGTON_DEG_PER_DAY,
   diffRotationDegPerDay, diffDriftDegPerDay,
+  DRIFT_CYCLE_DAYS, DRIFT_CHURN_MAX_PER_SEC, driftCycleDays, driftPhases,
 } from "../assets/solar/solar-physics.js";
 import { SUN_CFG } from "../assets/solar/bodies.js";
 
 const close = (a, b, tol) => Math.abs(a - b) <= tol;
 
-test("临边昏暗：Neckel & Labs 1994 可见光多项式，中心 1 边缘 0.30", () => {
+test("临边昏暗：Cox (2000) Allen's AQ 550 nm 二阶多项式，中心 1 边缘 0.30", () => {
   const { a0, a1, a2 } = LIMB_DARKENING;
   assert.ok(close(a0 + a1 + a2, 1.0, 1e-12), "系数和应为 1（中心归一）");
   assert.ok(close(limbDarkening(1), 1.0, 1e-12), "日面中心 I/I(1)=1");
@@ -70,4 +71,61 @@ test("差速漂移与刚体平均合成出真实局部自转；与 bodies.js 单
   assert.ok(diffDriftDegPerDay(90) > 0);
   assert.ok(close(diffDriftDegPerDay(0), -0.5286, 1e-3));
   assert.ok(close(diffDriftDegPerDay(90), 3.6544, 1e-3));
+});
+
+test("漂移相位：两路错开半个周期，权重和恒为 1，漂移时间有界", () => {
+  assert.equal(DRIFT_CYCLE_DAYS, 1);
+  for (const t of [0, 0.37, 12.9, 9840.5, 365250, -777.7]) {
+    const d = driftPhases(t, DRIFT_CYCLE_DAYS);
+    assert.ok(close(d.w0 + d.w1, 1, 1e-12), `t=${t} 权重和应为 1`);
+    assert.ok(d.w0 >= 0 && d.w1 >= 0, `t=${t} 权重非负`);
+    assert.ok(Math.abs(d.t0) <= DRIFT_CYCLE_DAYS / 2 + 1e-12, `t=${t} 漂移时间 A 有界`);
+    assert.ok(Math.abs(d.t1) <= DRIFT_CYCLE_DAYS / 2 + 1e-12, `t=${t} 漂移时间 B 有界`);
+  }
+  // 两路相位恒差半个周期
+  assert.ok(close(Math.abs(driftPhases(3.21, 4).t0 - driftPhases(3.21, 4).t1), 2, 1e-12));
+  // 重置落在零权重上，图案跳变不可见
+  assert.ok(close(driftPhases(0, 1).w0, 0, 1e-12), "相位归零时 A 路权重为 0");
+  assert.ok(close(driftPhases(0.5, 1).w1, 0, 1e-12), "B 路归零时权重为 0");
+  // 纯函数：同一输入结果恒定，静态截图可复现
+  assert.deepEqual(driftPhases(9840.5, 1), driftPhases(9840.5, 1));
+});
+
+test("图案按寿命翻新：可见剪切 < 1%，原实现在 2026 年放大到 700 倍以上", () => {
+  // ω'(φ) = cosφ·(2B·sinφ + 4C·sin³φ)，单位 °/天/弧度
+  const slope = (latDeg) => {
+    const p = (latDeg * Math.PI) / 180;
+    const s = Math.sin(p);
+    return Math.abs(Math.cos(p) * (2 * DIFF_ROTATION.B * s + 4 * DIFF_ROTATION.C * s * s * s));
+  };
+  let maxSlope = 0;
+  for (let lat = 0; lat <= 90; lat += 0.5) maxSlope = Math.max(maxSlope, slope(lat));
+  assert.ok(close(maxSlope, 4.51, 0.02), `ω' 最大值应在纬度 ~56° 处约 4.51，实测 ${maxSlope}`);
+
+  // 加权后的可见剪切 = |ω'|·T/8（弧度/弧度，无量纲）
+  const visibleShear = (T) => ((maxSlope * Math.PI) / 180) * (T / 8);
+  assert.ok(visibleShear(DRIFT_CYCLE_DAYS) < 0.01, "1 天寿命下可见剪切 < 1%");
+  // 原实现把绝对模拟时间直接乘进漂移，t=9840 天（2026 年）时
+  assert.ok(((maxSlope * Math.PI) / 180) * 9840 > 700, "原实现 2026 年剪切 > 700 rad/rad");
+  // 漂移角本身也有界：|drift| ≤ 极区漂移率 × T/2
+  const maxDriftDeg = diffDriftDegPerDay(90) * (DRIFT_CYCLE_DAYS / 2);
+  assert.ok(maxDriftDeg < 2, `漂移角上界 ${maxDriftDeg}°（原实现 2026 年极区为 36000°）`);
+});
+
+test("倍速播放时放大图案寿命，翻新速率封顶 2 次/秒", () => {
+  assert.equal(DRIFT_CHURN_MAX_PER_SEC, 2);
+  // 1:1 实时到 1 天/秒：寿命就是 1 天
+  for (const r of [1, 60, 600, 3600, 21600, 86400]) {
+    assert.equal(driftCycleDays(r), DRIFT_CYCLE_DAYS, `倍速 ${r} 寿命仍为 1 天`);
+  }
+  assert.ok(close(driftCycleDays(604800), 3.5, 1e-12), "7 天/秒 → 寿命 3.5 天");
+  assert.ok(close(driftCycleDays(2592000), 15, 1e-12), "30 天/秒 → 寿命 15 天");
+  for (const r of [1, 3600, 86400, 604800, 2592000]) {
+    const churn = r / 86400 / driftCycleDays(r);
+    assert.ok(churn <= DRIFT_CHURN_MAX_PER_SEC + 1e-12, `倍速 ${r} 翻新 ${churn} 次/秒`);
+  }
+  // 最高倍速下可见剪切仍 < 16%
+  const maxSlope = 4.51;
+  const shear = ((maxSlope * Math.PI) / 180) * (driftCycleDays(2592000) / 8);
+  assert.ok(shear < 0.16, `最高倍速可见剪切 ${shear}`);
 });

@@ -19,6 +19,7 @@ import { createLightView } from "./light-view.js";
 import { createBarycenterView } from "./barycenter-view.js";
 import { createLightHud } from "./light-hud.js";
 import { createTimePanel } from "./time-panel.js";
+import { driftCycleDays, driftPhases } from "./solar-physics.js";
 
 // 构建标记：刷新后可在控制台确认运行的是哪一版
 const BUILD = "2026-11-11 · real-time";
@@ -138,8 +139,10 @@ function animate() {
 
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;
-  // 较差自转按模拟时间（天）推进，与刚体自转同一时间基准
-  sunUniforms.uSimTime.value = simTime;
+  // 较差自转按模拟时间（天）推进，与刚体自转同一时间基准。绝对时间不进 shader：
+  // 换成两路被限制在 ±T/2 内的漂移时间，图案按寿命翻新，剪切与 f32 量化都不累积。
+  const drift = driftPhases(simTime, driftCycleDays(hud.getRate()));
+  sunUniforms.uDrift.value.set(drift.t0, drift.t1, drift.w0, drift.w1);
   // 亮度随距离：0 = 远观，1 = 贴近（约 80 倍日面半径以内开始增强）
   sunUniforms.uProx.value = Math.min(1, Math.max(0, 1 - camera.position.length() / (SUN_CFG.radius * 80)));
 
