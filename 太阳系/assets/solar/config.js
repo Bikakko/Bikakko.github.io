@@ -21,23 +21,15 @@ export const qDist  = numParam("dist");
 export const qFocus = Q.get("focus");
 export const qStatic = Q.get("static") === "1";
 
-/* ---------- 观测地 ----------
+/* ---------- 时区 ----------
    ?zone= 接受分钟偏移（480）或 IANA 名（Asia/Shanghai）；缺省跟随系统。
-   ?lat= / ?lon= 缺省由时间面板按系统时区挑一个预设城市。 */
+   位置信息已从面板移除，?lat= / ?lon= 不再被解析。 */
 export const qZone = (() => {
   const raw = Q.get("zone");
   if (!raw) return null;
   const n = parseFloat(raw);
   if (Number.isFinite(n)) return Math.abs(n) <= 840 ? n : null;
   return isValidZone(raw) ? raw : null;
-})();
-export const qLat = (() => {
-  const v = numParam("lat");
-  return v !== null && Math.abs(v) <= 90 ? v : null;
-})();
-export const qLon = (() => {
-  const v = numParam("lon");
-  return v !== null && Math.abs(v) <= 180 ? v : null;
 })();
 
 /* ---------- 起始历元 ----------

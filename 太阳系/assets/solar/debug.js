@@ -59,14 +59,13 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       return { world: v.toArray(), offsetR: +barycenterOffsetSolarRadii(v).toFixed(4) };
     },
     get simTime() { return hud.getSimTime(); },
-    // 时间探针：核对民用时间、时区、观测地与实时跟随状态
+    // 时间探针：核对民用时间、时区与实时跟随状态
     get time() {
       return {
         simTime: +hud.getSimTime().toFixed(9),
         utc: new Date(hud.getUtcMs()).toISOString(),
         live: hud.isLive(), paused: hud.isPaused(), rate: hud.getRate(),
         zone: hud.getZone(),
-        observer: timePanel ? timePanel.getObserver() : null,
       };
     },
     // 手动推进一帧：浏览器面板隐藏时 rAF 会停摆，用它驱动时间轴

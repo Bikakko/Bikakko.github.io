@@ -248,19 +248,42 @@ test("光球包裹观察点时不显示额外提示", () => {
   assert.ok(!nodes.get("lightSub").textContent.includes("光球已包裹观察点"));
 });
 
-test("位置是时间抽屉里默认收起的二级开关；把手沿用操作说明样式略放大，两个抽屉互不干涉", () => {
+test("位置区已移除；日期改为点击弹出选择框；两个抽屉互不干涉", () => {
   const html = readFileSync(new URL("../solar.html", import.meta.url), "utf8");
   assert.ok(/<div class="right" id="right">\s*<div class="control-panel" id="controlPanel">\s*<button id="timeToggle"/.test(html),
     "时间把手应直接位于统一控制面板顶部");
 
+  // 位置区整体移除：DOM、样式、脚本三处都不应再有残留
   const tpAt = html.indexOf('id="tp"');
-  const stateAt = html.indexOf('id="state"');
-  assert.ok(tpAt > 0 && stateAt > tpAt, "位置区应嵌在时间抽屉内容里");
-  assert.ok(stateAt < html.indexOf('id="infoWrap"'), "位置区仍在独立聚焦信息卡之前");
-  assert.match(html, /<div class="state" id="state">/, "位置区默认不带 open（收起）");
-  assert.match(html, /id="stateToggle"[^>]*aria-expanded="false"/, "二级开关默认收起");
-  assert.match(html, /id="stateCaret">▸</, "收起态箭头朝右");
-  assert.match(html, /id="stateTitle">位置</, "二级开关标题标明位置");
+  assert.ok(tpAt > 0, "时间抽屉内容应存在");
+  for (const gone of ['id="state"', 'id="stateToggle"', 'id="stateBody"',
+                      'id="stPlace"', 'id="stLat"', 'id="stLon"',
+                      'id="stSeason"', 'id="stPlanets"', 'id="stMore"']) {
+    assert.ok(!html.includes(gone), `solar.html 不应再有 ${gone}`);
+  }
+  assert.ok(!/class="state"/.test(html), "不应再有 .state 容器");
+  for (const f of ["../assets/solar/time-panel.js", "../assets/solar/config.js",
+                   "../assets/solar/debug.js"]) {
+    const src = readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.ok(!/qLat|qLon|getObserver|stPlace|PLACES|earthState|planetOverview/.test(src),
+      `${f} 不应再引用位置相关标识`);
+  }
+
+  // 日期入口：按钮显示当前历元，点击拉起原生选择框
+  assert.match(html, /<button type="button" id="tpDateBtn"[^>]*aria-haspopup="dialog"/,
+    "日期入口应是带 aria-haspopup 的按钮");
+  assert.match(html, /id="tpDateText"/, "按钮内应有显示当前历元的文本节点");
+  assert.match(html, /<input type="datetime-local" id="tpInput"[^>]*class="tp-date-native"/,
+    "原生 datetime-local 仍需保留（showPicker 靠它）");
+  // 原生控件不能 display:none，否则 showPicker 失效
+  const nativeCss = html.match(/\.tp \.tp-date-native\s*\{([^}]*)\}/m)?.[1] || "";
+  assert.ok(nativeCss.length > 0, "应有 tp-date-native 的隐藏样式");
+  assert.ok(!/display:\s*none/.test(nativeCss), "原生控件不能用 display:none 隐藏（会让 showPicker 失效）");
+  assert.match(nativeCss, /opacity:\s*0/, "应用透明度隐藏原生控件");
+  const tpSrc = readFileSync(new URL("../assets/solar/time-panel.js", import.meta.url), "utf8");
+  assert.match(tpSrc, /showPicker/, "点击应调 showPicker 拉起日期选择框");
+  // 时区选项保留
+  assert.match(html, /id="tpZone"/, "时区选择应保留");
 
   // 时间 / 光速两个一级把手共用同一类，且沿用「操作说明」的按钮样式、略大一号
   assert.match(html, /<button id="timeToggle" class="drawer-toggle"/);

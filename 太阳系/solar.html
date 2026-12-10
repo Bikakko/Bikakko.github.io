@@ -133,22 +133,21 @@
   }
 
   /* 所有会滚动的卡片共用一套滚动条，取 HUD 的琥珀强调色 */
-  .state-body, .tp, .light, .info {
+  .tp, .light, .info {
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 200, 120, 0.4) rgba(120, 150, 200, 0.1);
   }
-  .state-body::-webkit-scrollbar, .tp::-webkit-scrollbar,
-  .light::-webkit-scrollbar, .info::-webkit-scrollbar { width: 6px; }
-  .state-body::-webkit-scrollbar-track, .tp::-webkit-scrollbar-track,
-  .light::-webkit-scrollbar-track, .info::-webkit-scrollbar-track {
+  .tp::-webkit-scrollbar, .light::-webkit-scrollbar, .info::-webkit-scrollbar { width: 6px; }
+  .tp::-webkit-scrollbar-track, .light::-webkit-scrollbar-track,
+  .info::-webkit-scrollbar-track {
     background: rgba(120, 150, 200, 0.1); border-radius: 3px;
   }
-  .state-body::-webkit-scrollbar-thumb, .tp::-webkit-scrollbar-thumb,
-  .light::-webkit-scrollbar-thumb, .info::-webkit-scrollbar-thumb {
+  .tp::-webkit-scrollbar-thumb, .light::-webkit-scrollbar-thumb,
+  .info::-webkit-scrollbar-thumb {
     background: rgba(255, 200, 120, 0.4); border-radius: 3px;
   }
-  .state-body::-webkit-scrollbar-thumb:hover, .tp::-webkit-scrollbar-thumb:hover,
-  .light::-webkit-scrollbar-thumb:hover, .info::-webkit-scrollbar-thumb:hover {
+  .tp::-webkit-scrollbar-thumb:hover, .light::-webkit-scrollbar-thumb:hover,
+  .info::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 200, 120, 0.7);
   }
 
@@ -182,61 +181,19 @@
      「平均密度」「自转周期」「轨道倾角」），否则窄列会把标签挤到换行、
      数值与标签错位；单位留给数值那一列，标签本身不重复。 */
   .info .k { color: #6d7c9e; display: inline-block; width: 62px; }
-  .state .k { color: #6d7c9e; display: inline-block; width: 52px; }
-  .info .v, .state .v { color: #ffd9a0; }
+  .info .k { color: #6d7c9e; display: inline-block; width: 62px; }
+  .info .v { color: #ffd9a0; }
 
-  /* 位置是时间抽屉里的二级开关：收起时只占一行，展开后由 .tp 统一滚动 */
-  .state {
-    width: 100%; color: #c9d6ec; font-size: 11px; line-height: 1.85;
-    pointer-events: auto;
-  }
-  .state-head {
-    display: flex; align-items: center; justify-content: space-between;
-    width: 100%; gap: 8px; padding: 3px 7px; margin: 0;
-    font: inherit; font-size: 10px; letter-spacing: 0.06em;
-    color: #8e9cbe; background: rgba(10, 16, 28, 0.5);
-    border: 1px solid rgba(110, 140, 195, 0.24); border-radius: 5px;
-    cursor: pointer; -webkit-tap-highlight-color: transparent;
-  }
-  .state-head:hover, .state.open .state-head {
-    color: #ffd9a0; border-color: rgba(255, 200, 120, 0.62);
-    background: rgba(48, 36, 18, 0.8);
-  }
-  .state-caret { color: #8e9cbe; font-size: 10px; }
-  .state.open .state-caret { color: #ffd9a0; }
-  .state-body { display: none; padding: 8px 2px 0; }
-  .state.open .state-body { display: block; }
-  .state .k { width: 46px; }
-  .state .k2 { width: 34px; margin-left: 6px; }
-  .state select, .state input, .tp select, .tp input {
+  .tp select, .tp input {
     font: inherit; font-size: 10px; color: #ffd9a0;
     background: rgba(10, 16, 28, 0.9);
     border: 1px solid rgba(110, 140, 195, 0.28); border-radius: 5px;
     padding: 3px 5px; min-width: 0;
     -webkit-tap-highlight-color: transparent;
   }
-  .state select:focus-visible, .state input:focus-visible,
-  .tp select:focus-visible, .tp input:focus-visible,
-  .state-head:focus-visible, .st-more:focus-visible {
+  .tp select:focus-visible, .tp input:focus-visible {
     outline: 1px solid rgba(255, 210, 140, 0.8); outline-offset: 1px;
   }
-  .st-row { display: flex; gap: 5px; margin-bottom: 5px; }
-  .st-row select { flex: 1; }
-  .st-custom { display: none; }
-  .st-custom.on { display: flex; }
-  .st-custom input { flex: 1; }
-  .st-more {
-    font: inherit; font-size: 10px; letter-spacing: 0.05em;
-    margin-top: 5px; padding: 2px 0;
-    color: #8e9cbe; background: none; border: 0; cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .st-more:hover { color: #ffd9a0; }
-  .st-planets { display: none; margin-top: 2px; }
-  .st-planets.on { display: block; }
-  .st-planets > div { display: flex; gap: 6px; }
-  .st-planets .pn { color: #8794b5; width: 52px; }
-  .st-planets .v { flex: 1; text-align: right; }
 
   /* 调速按钮 */
   .ctrl {
@@ -303,6 +260,22 @@
   }
   .tp .tp-now.on em { color: #c9a26a; }
   .tp-sep { height: 1px; margin: 9px 0; background: rgba(120, 150, 200, 0.18); }
+  /* 日期入口：平时是一枚显示当前历元的按钮，点击弹出原生日期选择框。
+     原生控件保留在 DOM 里但不可见——只有它能调 showPicker() 拉起
+     系统日期选择框；用 display:none 会让 showPicker 失效，故用透明度隐藏。 */
+  .tp .tp-date {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; padding: 5px 9px; text-align: left;
+    font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  }
+  .tp .tp-date::after {
+    content: "📅"; font-size: 11px; opacity: 0.7; flex: none; margin-left: 6px;
+  }
+  .tp .tp-date-native {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    border: 0; opacity: 0; pointer-events: none; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
   #tpMinus, #tpPlus { flex: none; min-width: 28px; }
   #tpUnit { flex: none; width: 56px; }
   #tpCopy { width: 100%; }
@@ -465,10 +438,6 @@
     .right { right: 12px; top: 12px; bottom: 48px; width: 186px; gap: 8px; }
     .info { font-size: 10px; }
     .info .k { width: 54px; }
-    .state { font-size: 10px; }
-    .state-head { font-size: 10px; padding: 3px 6px; }
-    .state .k { width: 40px; }
-    .state .k2 { width: 30px; margin-left: 4px; }
     /* 字段窄了就把标签换行到控件上方，日期/儒略日才不会被截断 */
     .tp { padding: 8px 10px; }
     .tp-row { flex-wrap: wrap; }
@@ -521,7 +490,15 @@
     </button>
     <div class="tp-sep"></div>
     <div class="tp-row">
-      <input type="datetime-local" id="tpInput" step="1" aria-label="日期与时间">
+      <!-- 输入栏改为按钮：点击后弹出日期选择框（原生 datetime-local），
+           平时只显示当前历元，不占一行输入控件 -->
+      <button type="button" id="tpDateBtn" class="tp-date"
+              title="点击选择日期与时间" aria-label="选择日期与时间"
+              aria-haspopup="dialog">
+        <span id="tpDateText">—</span>
+      </button>
+      <input type="datetime-local" id="tpInput" step="1" class="tp-date-native"
+             aria-label="日期与时间" tabindex="-1">
     </div>
     <div class="tp-row">
       <span class="tp-k">时区</span>
@@ -548,30 +525,6 @@
       <button type="button" id="tpCopy">复制状态链接</button>
     </div>
     <div class="tp-note" id="tpNote">—</div>
-
-    <!-- 位置是时间抽屉里的二级开关，默认收起；展开后由 .tp 统一滚动 -->
-    <div class="tp-sep"></div>
-    <div class="state" id="state">
-      <button class="state-head" id="stateToggle" type="button" aria-expanded="false">
-        <span id="stateTitle">位置</span><span class="state-caret" id="stateCaret">▸</span>
-      </button>
-      <div class="state-body" id="stateBody">
-        <div class="st-row"><select id="stPlace" aria-label="观测地"></select></div>
-        <div class="st-row st-custom" id="stCustom">
-          <input type="number" id="stLat" step="0.0001" min="-90" max="90" aria-label="纬度（北纬为正）">
-          <input type="number" id="stLon" step="0.0001" min="-180" max="180" aria-label="经度（东经为正）">
-        </div>
-        <div><span class="k">季节</span><span class="v" id="stSeason">—</span></div>
-        <div><span class="k">直射点</span><span class="v" id="stSubsolar">—</span></div>
-        <div><span class="k">太阳</span><span class="v" id="stSun">—</span></div>
-        <div><span class="k">日出</span><span class="v" id="stRise">—</span><span class="k k2">日落</span><span class="v" id="stSet">—</span></div>
-        <div><span class="k">昼长</span><span class="v" id="stLen">—</span></div>
-        <div><span class="k">太阳时</span><span class="v" id="stSolar">—</span></div>
-        <div><span class="k">月相</span><span class="v" id="stMoon">—</span></div>
-        <button class="st-more" id="stMore" type="button" aria-expanded="false">行星位置 ▸</button>
-        <div class="st-planets" id="stPlanets"></div>
-      </div>
-    </div>
   </div>
   </div>
 
