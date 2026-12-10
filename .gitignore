@@ -3,3 +3,4 @@
 太阳系/dist/
 *.qoder.site
 .workbuddy/
+.playwright-cli/
