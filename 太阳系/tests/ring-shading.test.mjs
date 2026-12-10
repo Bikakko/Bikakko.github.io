@@ -114,7 +114,7 @@ test("环材质是自定义 ShaderMaterial，行星 shader 拿到环几何与 τ
   assert.equal(mat.side, THREE.DoubleSide);
   assert.equal(mat.transparent, true);
   assert.equal(mat.depthWrite, false);
-  for (const k of ["uTau", "uAlbedo", "uSunDir", "uCamPos", "uEqR", "uPolarRatio", "uSunAngRad", "uExposure", "uAmbient"]) {
+  for (const k of ["uTau", "uAlbedo", "uSunDir", "uCamPos", "uEqR", "uPolarRatio", "uSunAngRad", "uExposure", "uAmbient", "uMsWeight"]) {
     assert.ok(mat.uniforms[k], `缺 uniform ${k}`);
   }
   // 本影用的扁球参数必须来自 pck00011 的 shape，而不是平均半径
@@ -122,6 +122,14 @@ test("环材质是自定义 ShaderMaterial，行星 shader 拿到环几何与 τ
   assert.ok(near(mat.uniforms.uPolarRatio.value, SATURN_CFG.shape.polarKm / SATURN_CFG.shape.equatorialKm));
   // 片元着色器必须真的用到本影判据
   assert.match(mat.fragmentShader, /planetShadow/);
+  // 多次散射默认按双流漫射场近似计算（权重 1），且真的参与 I/F
+  assert.equal(mat.uniforms.uMsWeight.value, 1);
+  assert.match(mat.fragmentShader, /msScatter/);
+  assert.match(mat.fragmentShader, /uMsWeight\s*\*\s*msScatter/);
+  // 多次散射必须按面分开算（反射 side=+1 / 透射 side=−1），不能塞进相函数里
+  assert.match(mat.fragmentShader, /side\s*=\s*1\.0/);
+  assert.match(mat.fragmentShader, /side\s*=\s*-1\.0/);
+  assert.doesNotMatch(mat.fragmentShader, /lambertPhase\(alpha\)\s*\+/);
 
   const pm = makePlanetMaterial(SATURN_CFG);
   assert.equal(pm.uniforms.uHasRing.value, 1);
@@ -176,4 +184,165 @@ test("updateRingShading：太阳方向/相机位置换算到环局部系与行�
   // 无环天体是空操作
   const earth = PLANETS.find(x => x.name === "地球");
   assert.doesNotThrow(() => updateRingShading({ cfg: earth, group, mesh, pose }, cam));
+});
+
+/* ------------------------------------------------------------
+   光度学回归：用 JS 复刻片元着色器的公式，锁住两类容易复发的错误。
+   ------------------------------------------------------------ */
+test("朗伯球相函数常数取自 shader 源码，且 ∫P dΩ/4π = 1", () => {
+  const src = makeRingMaterial(SATURN_CFG).fragmentShader;
+  // 常数必须写成 8/(3π)。上一版误写 8/π，∫P dΩ/4π = 3，I/F 整体偏大 3 倍。
+  const m = src.match(/return\s*\(\s*([\d.]+)\s*\/\s*\(\s*([\d.]+)\s*\*\s*3\.14159265\s*\)/);
+  assert.ok(m, "lambertPhase 的常数必须写成 <分子> / (<分母> * π) 形式");
+  // 注意 π 也在分母里：系数是 8/(3π)，不是 8/3。
+  const k = Number(m[1]) / (Number(m[2]) * Math.PI);
+  assert.ok(near(k, 8 / (3 * Math.PI), 1e-6), `常数应为 8/(3π)，实际 ${k}`);
+
+  // 数值积分验证归一化：∫₀^π P(α) sinα dα · 2π / 4π = 1
+  const P = (a) => k * (Math.sin(a) + (Math.PI - a) * Math.cos(a));
+  const N = 20000;
+  let sum = 0;
+  for (let i = 0; i < N; i++) {
+    const a = ((i + 0.5) / N) * Math.PI;
+    sum += P(a) * Math.sin(a) * (Math.PI / N);
+  }
+  assert.ok(near((sum * 2 * Math.PI) / (4 * Math.PI), 1, 1e-4), "∫P dΩ/4π 应为 1");
+  // 端点：α=0 时 8/3，α=180° 时严格为 0（背光面全黑的根源）
+  assert.ok(near(P(0), 8 / 3, 1e-9));
+  assert.ok(Math.abs(P(Math.PI)) < 1e-9, "P(180°) 应为 0");
+});
+
+test("多次散射（双流漫射场）：α→180° 背光面可见，薄环可忽略，冲日受光面观感不变", () => {
+  const PI = Math.PI;
+  const P_L = (a) => (8 / (3 * PI)) * (Math.sin(a) + (PI - a) * Math.cos(a));
+  const P_code = (a) => 3 * P_L(a);                      // 修复前的错误常数
+
+  // ---- 与片元着色器逐行同构的复刻（sFn/mFn/m2Fn/jInt/kInt/msScatter）----
+  const sFn = (z) => Math.abs(z) < 0.02
+    ? 1 - z * (0.5 - z * (0.16666667 - z * (0.041666667 - z * 0.0083333333)))
+    : (1 - Math.exp(-z)) / z;
+  const mFn = (v) => v < 0.1
+    ? 0.5 - v * (0.33333333 - v * (0.125 - v * (0.033333333 - v * 0.0069444444)))
+    : (1 - Math.exp(-v) * (1 + v)) / (v * v);
+  const m2Fn = (v) => v < 0.1
+    ? 0.5 - v * (0.16666667 - v * (0.041666667 - v * (0.0083333333 - v * 0.0013888889)))
+    : (v - 1 + Math.exp(-v)) / (v * v);
+  const jInt = (x1, x2, tau) =>
+    Math.exp(-Math.min(x1, x2) * tau) * tau * sFn(Math.abs(x1 - x2) * tau);
+  const kInt = (x1, x2, tau) => {
+    const d = (x1 - x2) * tau;
+    return d >= 0
+      ? Math.exp(-x2 * tau) * tau * tau * mFn(d)
+      : Math.exp(-x1 * tau) * tau * tau * m2Fn(-d);
+  };
+  const msScatter = (tau, w0, aMu0, aMu, side) => {
+    const MU_BAR = 0.57735027;
+    const m = 1 / MU_BAR;
+    const k = Math.sqrt(Math.max(1 - w0, 0)) * m;
+    const a = 1 / aMu0, b = 1 / aMu;
+    const B = w0 / (4 * MU_BAR * MU_BAR);
+    const G = B / (a + k);
+    const E = Math.exp(-k * tau);
+    const p = k + m, q = k - m;
+    const z = (a - k) * tau;
+    const Phi0 = E * tau * sFn(z);
+    const Phi0p = E * (Math.exp(-z) - k * tau * sFn(z));
+    const D0 = m * Phi0 + Phi0p;
+    const den = p * p - q * q * E * E;
+    const C1 = G * (p - q * E * D0) / den;
+    const C2 = G * (q * E - p * D0) / den;
+    let I;
+    if (side > 0) {
+      const iPhi = Math.abs(z) < 0.05
+        ? kInt(k + b, 0, tau)
+        : (jInt(k + b, 0, tau) - jInt(a + b, 0, tau)) / (a - k);
+      I = G * iPhi + C1 * jInt(k + b, 0, tau) + C2 * jInt(b, k, tau);
+    } else {
+      const iPhi = Math.abs(z) < 0.05
+        ? kInt(k, b, tau)
+        : (jInt(k, b, tau) - jInt(a, b, tau)) / (a - k);
+      I = G * iPhi + C1 * jInt(k, b, tau) + C2 * jInt(0, k + b, tau);
+    }
+    return (w0 / aMu) * I;
+  };
+
+  const span = RING_PROFILE.outerKm - RING_PROFILE.innerKm;
+  const n = RING_PROFILE.samples;
+  const tauAtKm = (km) => RING_PROFILE.tau[Math.min(n - 1, Math.max(0,
+    Math.round((km - RING_PROFILE.innerKm) / span * (n - 1))))];
+
+  function IF(tau, w0, mu0, mu, alpha, P, ms = 0) {
+    const aMu0 = Math.max(Math.abs(mu0), 1e-4), aMu = Math.max(Math.abs(mu), 1e-4);
+    const k = w0 * 0.25 * P(alpha);
+    let v;
+    if (mu0 * mu > 0) {
+      v = k * (aMu0 / (aMu0 + aMu)) * (1 - Math.exp(-tau * (1 / aMu0 + 1 / aMu)));
+      v += ms * msScatter(tau, Math.min(w0, 0.9), aMu0, aMu, +1);
+      return v;
+    }
+    const e0 = Math.exp(-tau / aMu0), e1 = Math.exp(-tau / aMu), d = aMu0 - aMu;
+    v = Math.abs(d) < 1e-3 * Math.max(aMu0, aMu)
+      ? k * (tau / aMu) * e1
+      : k * (aMu0 / d) * (e0 - e1);
+    v += ms * msScatter(tau, Math.min(w0, 0.9), aMu0, aMu, -1);
+    return v;
+  }
+  const disp = (v) => 1 - Math.exp(-v);
+
+  // 1) 归一化修复 + 曝光配对必须逐位等价：受光面观感不变
+  for (const km of [85000, 91900, 105000, 117000, 120000, 130000]) {
+    const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
+    const before = disp(IF(tau, w0, 0.3, 0.3, 0, P_code) * 7);
+    const after = disp(IF(tau, w0, 0.3, 0.3, 0, P_L) * 21);
+    assert.ok(Math.abs(before - after) < 1e-12, `${km} km：曝光配对应保持受光面不变`);
+  }
+
+  // 2) 背光面（相机与太阳异侧）α→180°：无多次散射时全黑，有则可见
+  const mu0 = 0.25, mu = -0.30;
+  const alpha = Math.acos(
+    Math.sqrt(1 - mu0 * mu0) * Math.sqrt(1 - mu * mu) * Math.cos(PI) + mu0 * mu);
+  assert.ok(alpha > 170 * PI / 180, `该几何的相位角应接近 180°，实际 ${(alpha * 180 / PI).toFixed(1)}°`);
+
+  for (const km of [105000, 130000]) {          // B 环、A 环：τ 大，多次散射显著
+    const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
+    const off = disp(IF(tau, w0, mu0, mu, alpha, P_L, 0) * 21);
+    const on = disp(IF(tau, w0, mu0, mu, alpha, P_L, 1) * 21);
+    // α≈177° 而非严格 180°，朗伯球还剩 1e-5 量级的尾巴；阈值取 1e-4（远低于可见），
+    // 关键是「开启后至少亮两个数量级」。
+    assert.ok(off < 1e-4, `${km} km：关闭多次散射时背光面应不可见，实际 ${off}`);
+    assert.ok(on > 0.02, `${km} km：开启后背光面应可见，实际 ${on}`);
+    assert.ok(on > 100 * off, `${km} km：开启后应显著变亮：${on} vs ${off}`);
+  }
+
+  // 3) 薄环（卡西尼缝）几乎不受多次散射影响——多次散射 ∝ τ²
+  const tauC = tauAtKm(120000), w0C = ringAlbedoAtKm(120000).albedo;
+  const tauB = tauAtKm(105000), w0B = ringAlbedoAtKm(105000).albedo;
+  const fC = msScatter(tauC, w0C, Math.abs(mu0), Math.abs(mu), -1);
+  const fB = msScatter(tauB, w0B, Math.abs(mu0), Math.abs(mu), -1);
+  assert.ok(fC < 1e-3, `卡西尼缝的多次散射应可忽略，实际 ${fC}`);
+  assert.ok(fB > 100 * fC, `B 环多次散射应远大于卡西尼缝：${fB} vs ${fC}`);
+  // τ 翻倍 → 多次散射约 ×4（薄环极限）
+  const thin1 = msScatter(0.01, 0.3, 0.25, 0.3, -1);
+  const thin2 = msScatter(0.02, 0.3, 0.25, 0.3, -1);
+  assert.ok(thin2 / thin1 > 3.5 && thin2 / thin1 < 4.5, `薄环应 ∝ τ²：${thin2 / thin1}`);
+
+  // 4) 冲日受光面：显示映射已接近饱和，多次散射几乎不改变观感
+  for (const km of [105000, 130000]) {
+    const tau = tauAtKm(km), w0 = ringAlbedoAtKm(km).albedo;
+    const off = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 0) * 21);
+    const on = disp(IF(tau, w0, 0.3, 0.3, 0.05, P_L, 1) * 21);
+    assert.ok(Math.abs(on - off) < 0.03, `${km} km：冲日受光面观感应基本不变：${off} → ${on}`);
+  }
+
+  // 5) 极端几何不得出现 NaN / inf（掠射角、共振 a=k、a=b、厚环、高反照率）
+  for (const [tau, w0, a, b] of [
+    [1.0, 0.5, 0.15, 1e-4], [1.0, 0.5, 1e-4, 0.15], [1.0, 0.5, 1e-4, 1e-4],
+    [1.0, 0.5, 1 / Math.sqrt(1.5), 0.3], [1.0, 0.5, 0.3, 0.3],
+    [6.0, 0.5, 0.2, 0.2], [1e-4, 0.5, 0.2, 0.2], [1.0, 0.95, 0.2, 0.2],
+  ]) {
+    for (const side of [+1, -1]) {
+      const v = msScatter(tau, w0, a, b, side);
+      assert.ok(Number.isFinite(v) && v >= 0, `τ=${tau} ϖ0=${w0} μ0=${a} μ=${b} side=${side} → ${v}`);
+    }
+  }
 });

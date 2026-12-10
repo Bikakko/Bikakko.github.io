@@ -243,6 +243,7 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
         sunAngRad: u.uSunAngRad && u.uSunAngRad.value,
         exposure: u.uExposure && u.uExposure.value,
         ambient: u.uAmbient && u.uAmbient.value,
+        msWeight: u.uMsWeight ? u.uMsWeight.value : null,
         planetHasRing: pu.uHasRing ? pu.uHasRing.value : null,
         planetSunDirObj: f(pu.uSunDirObj && pu.uSunDirObj.value),
         ringInner: pu.uRingInner ? +pu.uRingInner.value.toFixed(8) : null,
@@ -251,7 +252,8 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
     },
     // 临时改环参数做 A/B（只影响当前会话，不写回 cfg）。
     // 例：setRing('土星', { ringInner: 1e3 }) 关掉环对行星的阴影，
-    //     setRing('土星', { eqR: 0 }) 关掉行星对环的本影。
+    //     setRing('土星', { eqR: 0 }) 关掉行星对环的本影，
+    //     setRing('土星', { msWeight: 0 }) 关掉多次散射（背光面会全黑，用于 A/B）。
     setRing(name, patch) {
       const p = planets.find(x => x.cfg.name === name);
       if (!p || !p.ring) return null;
@@ -260,6 +262,7 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       if (patch.eqR !== undefined) u.uEqR.value = patch.eqR;
       if (patch.exposure !== undefined) u.uExposure.value = patch.exposure;
       if (patch.ambient !== undefined) u.uAmbient.value = patch.ambient;
+      if (patch.msWeight !== undefined && u.uMsWeight) u.uMsWeight.value = patch.msWeight;
       if (patch.ringInner !== undefined) pu.uRingInner.value = patch.ringInner;
       if (patch.ringOuter !== undefined) pu.uRingOuter.value = patch.ringOuter;
       if (patch.hasRing !== undefined) pu.uHasRing.value = patch.hasRing;
