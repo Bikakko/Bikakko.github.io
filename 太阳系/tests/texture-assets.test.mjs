@@ -1,7 +1,9 @@
 /* ============================================================
    贴图资产回归：mapUrl 必须指向真实存在的 JPEG / PNG 成品
    防止「代码挂了贴图、文件却没进仓库」的静默回退。
-   天王星额外锁定资产本身的不变量（尺寸 / 无透明区 / u 向无缝 / 淡青均值）。
+   天王星/海王星额外锁定资产本身的不变量（尺寸 / 无透明区 / u 向无缝 /
+   颜色 / 大暗斑）。这两张原为 RGBA PNG，因 alpha 全 255 且着色器只采
+   .rgb，已转成 JPEG 省体积；测试改用自带的 decodeJpeg 读回像素。
    ============================================================ */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,6 +11,7 @@ import { readFileSync, statSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { PLANETS, MOON_CFG, SUN_CFG } from "../assets/solar/bodies.js";
+import { decodeJpeg } from "./jpeg-decode.mjs";
 
 const JPEG_MAGIC = [0xff, 0xd8, 0xff];
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -47,6 +50,15 @@ function decodePng(buf) {
   return { w, h, ch, data: out };
 }
 
+/** 按文件魔数选解码器，读回像素供不变量断言用。 */
+function decodeImage(path) {
+  const buf = readFileSync(path);
+  const isPng = PNG_MAGIC.every((b, i) => buf[i] === b);
+  const isJpeg = JPEG_MAGIC.every((b, i) => buf[i] === b);
+  assert.ok(isPng || isJpeg, `${path} 应为 JPEG 或 PNG`);
+  return isPng ? decodePng(buf) : decodeJpeg(buf);
+}
+
 test("地球与月球已挂接位图", () => {
   assert.ok(PLANETS.find((p) => p.name === "地球").mapUrl, "地球应有 mapUrl");
   assert.ok(MOON_CFG.mapUrl, "月球应有 mapUrl");
@@ -78,10 +90,27 @@ test("每个 mapUrl 指向真实存在的 JPEG / PNG 成品（>10KB，文件魔�
   }
 });
 
+test("不透明的贴图不用 PNG：alpha 全 255 的 RGBA 纯属浪费体积", () => {
+  // 海王星/天王星原为 1024×512 的 RGBA PNG（433KB / 30KB），alpha 全 255
+  // 且着色器只采 .rgb —— 转 JPEG 后 64KB / 11KB，画面不变量全部不变。
+  for (const name of ["天王星", "海王星"]) {
+    const cfg = [...PLANETS].find((p) => p.name === name);
+    assert.ok(cfg.mapUrl.endsWith(".jpg"),
+      `${name} 贴图应为 JPEG（不透明图无需无损 RGBA）：${cfg.mapUrl}`);
+  }
+  // 体积上限：防止哪天又换回无损格式
+  const cap = { 天王星: 40 * 1024, 海王星: 120 * 1024 };
+  for (const [name, max] of Object.entries(cap)) {
+    const cfg = [...PLANETS].find((p) => p.name === name);
+    const size = statSync(fileURLToPath(new URL(`../${cfg.mapUrl}`, import.meta.url))).size;
+    assert.ok(size <= max, `${name} 贴图 ${size} B 超过上限 ${max} B`);
+  }
+});
+
 test("天王星：NASA 官方贴图的不变量（1024×512、无透明区、u 向无缝、淡青）", () => {
   const u = PLANETS.find((p) => p.name === "天王星");
   assert.ok(u.mapUrl, "天王星应有 mapUrl（NASA 官方 Uranus 3D 模型内嵌贴图）");
-  const im = decodePng(readFileSync(fileURLToPath(new URL(`../${u.mapUrl}`, import.meta.url))));
+  const im = decodeImage(fileURLToPath(new URL(`../${u.mapUrl}`, import.meta.url)));
   assert.equal(im.w, 1024);
   assert.equal(im.h, 512);
 
@@ -126,7 +155,7 @@ test("天王星：NASA 官方贴图的不变量（1024×512、无透明区、u �
 test("海王星：NASA 官方贴图的不变量（1024×512、无透明区、u 向无缝、湛蓝、大暗斑在南纬）", () => {
   const n = PLANETS.find((p) => p.name === "海王星");
   assert.ok(n.mapUrl, "海王星应有 mapUrl（NASA 官方 Neptune 3D 模型内嵌贴图）");
-  const im = decodePng(readFileSync(fileURLToPath(new URL(`../${n.mapUrl}`, import.meta.url))));
+  const im = decodeImage(fileURLToPath(new URL(`../${n.mapUrl}`, import.meta.url)));
   assert.equal(im.w, 1024);
   assert.equal(im.h, 512);
 
