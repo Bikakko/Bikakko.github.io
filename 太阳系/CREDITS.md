@@ -73,6 +73,16 @@ I/F 径向剖面是逐点数据，如需逐点还原需另取数据源。
   （N = 357.85° + 52.316°/世纪·T），漏掉就等于极轴整体偏 0.51°（表面 220 km）、
   转轴倾角从 28.318° 掉到 27.848°。
 - 形状（赤道/极半径）：NAIF pck00011.tpc 三轴 RADII
+- 质量（`massKg`，仅信息卡显示，不参与物理计算）：
+  八大行星取 JPL SSD Planetary Physical Parameters 的 Mass 列（×10²⁴ kg，
+  该表由 GM 配 CODATA 2018 G=6.67430e-11 换算）；太阳取 IAU 2015 决议 B3
+  定义的 GM☉=1.32712440018e20 m³/s² 配同一 G（与 JPL Horizons 对象页
+  「Mass, 10^24 kg = ~1988410」一致）；月球取 JPL SSD Planetary Satellite
+  Physical Parameters 的 GM=4902.800 ±0.001 km³/s²（DE440）配同一 G。
+  **地球取地月系合计（EMB）**，与 `sunMassRatio=1/328900.56` 同一口径，
+  质心解算才自洽；JPL 物理参数表的 Earth 5.97217 是不含月球的地球本体，
+  两者差 1.23%，信息卡里另注明「含月球」。
+  物理计算仍用 `sunMassRatio` / `massRatio`（JPL GM 比值）。
 - 太阳临边昏暗：Cox (2000) Allen's Astrophysical Quantities 第 4 版表 14.7（可见光 550 nm 二阶多项式 I(μ)/I(1)=0.30+0.93μ−0.23μ²）
 - 太阳较差自转：Snodgrass & Ulrich 1990, ApJ 351, 309（光球恒星自转 ω(φ)=14.713−2.396sin²φ−1.787sin⁴φ °/天）
 - 米粒组织尺度：米粒 ~1000 km、超米粒 ~30000 km（OpenStax Astronomy 15.1 / Las Cumbres Observatory）

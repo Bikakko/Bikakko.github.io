@@ -18,6 +18,12 @@
    - 形状：NAIF pck00011.tpc 三轴 RADII（赤道/极半径）。
      radiusKm 保持事实表平均半径（测试/信息卡口径不变）；扁球体带 shape，
      几何用赤道半径 + scale.y 压扁；太阳/金星/月球在 pck 中为球体，无 shape。
+   - 质量（massKg，仅信息卡显示，不参与物理计算）：
+     八大行星取 JPL SSD Planetary Physical Parameters 的 Mass 列；
+     太阳取 IAU 2015 决议 B3 的 GM☉；月球取 JPL SSD Planetary Satellite
+     Physical Parameters 的 GM（DE440）。三者统一用 CODATA 2018 的 G 换算。
+     物理计算仍用 sunMassRatio / massRatio（JPL GM 比值），两者口径的差异
+     见 massKg 上方的注释。
    ============================================================ */
 import { kmToUnit, AU_TO_UNIT, KM_PER_AU } from "./config.js";
 
@@ -32,6 +38,24 @@ const jplRates = (a, e, inc, L, varpi, node) => ({
   varpiDegPerCentury: varpi,
   nodeDegPerCentury: node,
 });
+
+// 质量（kg）的权威来源，供信息卡显示，不参与任何物理计算：
+// - 八大行星：JPL SSD「Planetary Physical Parameters」Mass 列（×10^24 kg），
+//   该表由 GM 与 CODATA 2018 G=6.67430e-11 换算，原始不确定度见下；
+// - 太阳：IAU 2015 决议 B3 定义的 GM☉=1.32712440018e20 m³/s² 配同一 G 换算，
+//   与 JPL Horizons 对象页「Mass, 10^24 kg = ~1988410」一致；
+// - 月球：JPL SSD「Planetary Satellite Physical Parameters」GM=4902.800 ±0.001 km³/s²
+//   （DE440）配同一 G 换算。
+// 地球取 **地月系合计**（EMB）：与本文件 sunMassRatio=1/328900.56 同一口径，
+// 质心解算才自洽；JPL 物理参数表的 Earth 5.97217 是不含月球的地球本体，
+// 两者差 1.23%，信息卡里另注明含月球。
+const G_CODATA2018 = 6.67430e-11;   // m³ kg⁻¹ s⁻²
+const GM_KM3_S2 = {
+  sun: 132712440041.93938,
+  moon: 4902.800,
+};
+// GM（km³/s²）→ 质量（kg）
+const gmToKg = (gm) => gm * 1e9 / G_CODATA2018;
 
 const defineBody = (data) => ({
   ...data,
@@ -61,6 +85,7 @@ const SUN = defineBody({
   obliquityDeg: 7.252,
 
   moons: 0,
+  massKg: gmToKg(GM_KM3_S2.sun),
   colorA: 0xffd9a0,
   desc: "—", periodLabel: "—", eccLabel: "—", incLabel: "—",
 
@@ -113,6 +138,7 @@ const MERCURY = defineBody({
 
   moons: 0, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 6023600,   // m/m☉，JPL GM 比值；下同
+  massKg: 0.330103e24,   // JPL phys_par Mercury ±0.000021e24
   colorA: 0x9a8f85, colorB: 0x5c524a, colorC: 0xc9bdb0,
   noiseFreq: 9.0, bandAmp: 0.0,
   // USGS「Mercury MESSENGER MDIS Global Mosaic 250m」（2013-05 版）750 nm 单色全球镶嵌，
@@ -144,6 +170,7 @@ const VENUS = defineBody({
 
   moons: 0, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 408523.71,
+  massKg: 4.86731e24,    // JPL phys_par Venus ±0.00023e24
   // 可见光下的金星是几乎均匀的淡黄白云层，对比很弱；
   // 旧 0.55 带状振幅会做出气态巨行星般的条纹，与真实云层不符。UV 标记未建模。
   // 程序化分支盘心总增益约 ×2.05，且 hex 经 THREE.Color 转线性空间，故通道
@@ -202,6 +229,7 @@ const MOON = defineBody({
 
   // m_moon/(m_earth+m_moon)，用于地月质心
   massRatio: 1 / 82.30056,
+  massKg: gmToKg(GM_KM3_S2.moon),   // JPL sats phys_par GM=4902.800 ±0.001 km³/s² (DE440)
 
   pole: {
     raDeg: 269.9949, decDeg: 66.5392,
@@ -290,6 +318,7 @@ const EARTH = defineBody({
   moons: 1, moonsAsOf: "2026-11",
   // JPL 根数是地月质心，质量也取地月合计（含月球），质心解算才自洽
   sunMassRatio: 1 / 328900.56,
+  massKg: 6.045626e24,   // 地月系合计（EMB）；JPL phys_par Earth 5.97217e24 不含月球
   colorA: 0x2f6fa8, colorB: 0x2e7a3e, colorC: 0xf2f6ff,
   noiseFreq: 3.6, bandAmp: 0.0,
   earthLike: true,
@@ -358,6 +387,7 @@ const MARS = defineBody({
 
   moons: 2, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 3098708,
+  massKg: 0.641691e24,   // JPL phys_par Mars ±0.000030e24
   colorA: 0xb5573a, colorB: 0x7d3a26, colorC: 0xe8b08c,
   noiseFreq: 6.0, bandAmp: 0.0,
   // MGS MOLA 彩色晕渲全球 mosaic（USGS PD）：锈色地表、暗色标记与极冠
@@ -390,6 +420,7 @@ const JUPITER = defineBody({
 
   moons: 115, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 1047.3486,
+  massKg: 1898.125e24,   // JPL phys_par Jupiter ±0.088e24
   // Cassini ISS PIA07782 真彩色圆柱全球图（PD-USGov NASA/JPL/SSI）；
   // 加载后 shader 以真实云带替代程序化带纹，下列底色仅作未加载兜底
   mapUrl: "assets/textures/jupiter_2k.jpg",
@@ -429,6 +460,7 @@ const SATURN = defineBody({
 
   moons: 293, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 3497.898,
+  massKg: 568.317e24,    // JPL phys_par Saturn ±0.026e24
   // Solar System Scope 土星表面图（CC-BY 4.0，基于 NASA 数据，见 CREDITS.md）；
   // NASA 没有**官方**的土星本体全球等距柱状真彩色产品——PIA06193 是 126 帧
   // 拼接的全盘视图，不是等距柱状图；故采用此合规源。
@@ -497,6 +529,7 @@ const URANUS = defineBody({
 
   moons: 29, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 22902.98,
+  massKg: 86.8099e24,    // JPL phys_par Uranus ±0.0040e24
   // 外观：NASA 官方 Uranus 3D 模型（VTAD）内嵌的等距柱状贴图，1024×512，无损 PNG
   // （与 glb 内嵌字节逐位相同，未重采样、未调色）。真实天王星可见光下几乎无特征——
   // 甲烷大气吸收红光呈淡青，只剩极弱纬向带与几条细亮 streak。贴图里极区偏绿、
@@ -560,6 +593,7 @@ const NEPTUNE = defineBody({
 
   moons: 16, moonsAsOf: "2026-11",
   sunMassRatio: 1 / 19412.24,
+  massKg: 102.4092e24,   // JPL phys_par Neptune ±0.0048e24
   // 外观：NASA 官方 Neptune 3D 模型（VTAD，与天王星同源）内嵌的等距柱状贴图，
   // 1024×512，无损 PNG —— 与 glb 内嵌字节逐位相同，未重采样、未调色、未转码。
   // 贴图内容与 Voyager 2 1989 实测吻合：大暗斑中心在南纬 18°（实测 20°S）、
@@ -584,3 +618,6 @@ export const SUN_CFG = SUN;
 export const MOON_CFG = MOON;
 export const SATURN_CFG = SATURN;
 export const PLANETS = [MERCURY, VENUS, EARTH, MARS, JUPITER, SATURN, URANUS, NEPTUNE];
+// 信息卡「相对地球」倍数的基准：地月系合计，与地球段 massKg 同一口径。
+export const EARTH_MASS_KG = EARTH.massKg;
+export const EARTH_CFG = EARTH;
