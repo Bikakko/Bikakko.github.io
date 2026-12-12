@@ -20,11 +20,15 @@ import { createBarycenterView } from "./barycenter-view.js";
 import { createLightHud } from "./light-hud.js";
 import { createTimePanel } from "./time-panel.js";
 import { driftCycleDays, driftPhases } from "./solar-physics.js";
+import { BUILD_DATE } from "./version.js";
 
-// 构建标记：刷新后可在控制台确认运行的是哪一版
-const BUILD = "2026-11-11 · real-time";
+// 构建标记：刷新后可在控制台确认运行的是哪一版。
+// 版本号只在 version.js 维护，这里不再单独写死日期。
+const BUILD = `${BUILD_DATE} · real-time`;
 console.info("[solar] build " + BUILD);
 window.__solarBuild = BUILD;
+const verEl = document.querySelector(".hud .ver");
+if (verEl) verEl.textContent = "v" + BUILD_DATE;
 if (qStatic) document.documentElement.classList.add("static");
 
 const canvas = document.getElementById("c");

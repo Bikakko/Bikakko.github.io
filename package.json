@@ -5,5 +5,8 @@
   "scripts": {
     "build": "node 太阳系/tools/build-site.mjs",
     "test": "node --import ./太阳系/tests/register-three.mjs --test 太阳系/tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

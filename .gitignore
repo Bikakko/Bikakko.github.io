@@ -1,6 +1,12 @@
+# 编辑器 / IDE
 .commandcode/
 .qoder/
-太阳系/dist/
 *.qoder.site
+
+# 构建产物与依赖
+太阳系/dist/
+node_modules/
+
+# 调试与工具产物
 .workbuddy/
 .playwright-cli/
