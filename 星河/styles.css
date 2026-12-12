@@ -1,0 +1,305 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html,
+body {
+    min-height: 100%;
+    background: #01040c;
+    color: #edf3ff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+body {
+    min-height: 100vh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    position: relative;
+}
+
+/* 3D WebGL Canvas Scene Container */
+.home-scene {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.home-scene canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* 极轻的暗角与上下空气感，让星空更聚焦且不抢卡片内容 */
+.home-scene::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background:
+        radial-gradient(130% 105% at 52% 42%, transparent 44%, rgba(0, 3, 10, 0.18) 78%, rgba(0, 2, 7, 0.38) 100%),
+        linear-gradient(180deg, rgba(0, 2, 7, 0.10) 0%, transparent 22%, transparent 74%, rgba(0, 2, 7, 0.22) 100%);
+}
+
+/* Secret Entry Hidden on the Moon */
+.secret-entry {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 10;
+    display: inline-flex;
+    opacity: 0;
+    transform: translate(-50%, -50%);
+    transition: transform 0.18s ease, opacity 0.2s ease;
+    text-decoration: none;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+}
+
+.secret-entry:hover,
+.secret-entry:focus-visible {
+    transform: translate(-50%, -50%) scale(1.06);
+    opacity: 0.12; /* Subtle feedback when hovering/clicking */
+}
+
+.secret-entry img {
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    object-fit: cover;
+    opacity: 0;
+    border: 0;
+}
+
+/* 被"揪出来"的幽灵图 (拖拽时跟随光标) */
+.secret-entry-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 40;
+    border-radius: 999px;
+    object-fit: cover;
+    opacity: 0.8;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    transform: translate(-50%, -50%);
+    filter: drop-shadow(0 14px 30px rgba(2, 6, 23, 0.55));
+    animation: secret-ghost-in 0.18s ease-out;
+}
+
+@keyframes secret-ghost-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -50%) scale(0.72);
+    }
+    to {
+        opacity: 0.8;
+        transform: translate(-50%, -50%) scale(1);
+    }
+}
+
+body.secret-dragging,
+body.secret-dragging * {
+    cursor: grabbing !important;
+}
+
+/* Main UI Shell */
+.home-shell {
+    position: relative;
+    z-index: 1;
+    width: min(1260px, calc(100vw - 28px));
+    min-height: 100vh;
+    margin: 0 auto;
+    padding: 20px 0 28px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+}
+
+/* Navigation Card Showcase Section */
+.home-preview {
+    position: absolute;
+    left: clamp(128px, 11vw, 184px);
+    bottom: clamp(34px, 5dvh, 58px);
+    width: min(calc(100% - clamp(128px, 11vw, 184px)), 948px);
+    margin: 0;
+}
+
+.home-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 220px));
+    gap: 18px;
+    justify-content: start;
+}
+
+/* 夜空墨色边框：与星空同色，向内外如墨晕开 */
+.card-item {
+    position: relative;
+    display: block;
+    padding: 7px;
+    aspect-ratio: 6 / 4;
+    cursor: pointer;
+    text-decoration: none;
+    border-radius: 44px;
+    isolation: isolate;
+    box-shadow:
+        0 0 0 1px rgba(138, 175, 212, 0.10),
+        0 0 18px rgba(4, 11, 21, 0.35),
+        0 0 30px rgba(110, 150, 190, 0.05);
+    transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 边框本体：夜空色，圆角墨块，边缘被模糊晕开 */
+.card-item::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: linear-gradient(180deg, #04101c 0%, #071522 52%, #0a1a2b 100%);
+    filter: blur(3px);
+    pointer-events: none;
+}
+
+/* 更外一层的墨晕：圆角矩形云，向星空慢慢化开 */
+.card-item::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
+    z-index: -1;
+    border-radius: 58px;
+    background: rgba(6, 16, 28, 0.52);
+    filter: blur(20px);
+    opacity: 0.85;
+    pointer-events: none;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+/* 悬停：墨晕稍稍退开，画面更浮现一点 */
+.card-item:hover,
+.card-item:focus-visible {
+    transform: translateY(-4px) scale(1.015);
+}
+
+.card-item:hover::after,
+.card-item:focus-visible::after {
+    opacity: 0.68;
+    transform: scale(1.02);
+}
+
+.card-item:focus-visible {
+    outline: 1px solid rgba(150, 195, 232, 0.45);
+    outline-offset: 10px;
+}
+
+.card-media {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    /* 单层遮罩：圆角与四边的羽化都烘焙在蒙版里，避免浏览器合成差异 */
+    -webkit-mask-image: url("./assets/images/card-mask.png?v=1");
+    mask-image: url("./assets/images/card-mask.png?v=1");
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-mode: alpha;
+    mask-mode: alpha;
+}
+
+/* 墨色向内蕴散，图片边缘融进夜空 */
+.card-media::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    box-shadow: inset 0 0 26px rgba(5, 15, 27, 0.24);
+    pointer-events: none;
+    transition: box-shadow 0.45s ease;
+}
+
+.card-item:hover .card-media::before,
+.card-item:focus-visible .card-media::before {
+    box-shadow: inset 0 0 22px rgba(5, 15, 27, 0.18);
+}
+
+.card-cover {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-item:hover .card-cover,
+.card-item:focus-visible .card-cover {
+    transform: scale(1.03);
+}
+/* Empty state */
+.home-empty {
+    padding: 28px 0;
+    text-align: center;
+    color: #d4def3;
+}
+
+/* Responsive Media Queries */
+@media (max-width: 980px) {
+    .home-preview {
+        left: clamp(24px, 7vw, 48px);
+        bottom: clamp(28px, 4.5dvh, 48px);
+        width: min(calc(100% - clamp(24px, 7vw, 48px)), 948px);
+    }
+
+    .home-grid {
+        grid-template-columns: repeat(2, minmax(0, 220px));
+        gap: 16px;
+    }
+}
+
+@media (max-width: 640px) {
+    .home-shell {
+        width: min(100vw - 18px, 1260px);
+        padding-top: 16px;
+    }
+
+    .home-preview {
+        position: fixed;
+        left: 10px;
+        right: auto;
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+        width: min(calc(100vw - 20px), 340px);
+        transform: none;
+        z-index: 4;
+    }
+
+    .home-grid {
+        grid-template-columns: repeat(2, minmax(0, 158px));
+        gap: 12px;
+        justify-content: center;
+        width: 100%;
+    }
+
+    .card-item {
+        border-radius: 36px;
+        padding: 5px;
+    }
+
+    .card-item::after {
+        inset: -7px;
+        border-radius: 46px;
+    }
+
+}
