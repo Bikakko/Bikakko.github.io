@@ -2,6 +2,10 @@
 .commandcode/
 .qoder/
 *.qoder.site
+.claude/
+.cursor/
+.vscode/
+.idea/
 
 # 构建产物与依赖
 太阳系/dist/
@@ -10,3 +14,12 @@ node_modules/
 # 调试与工具产物
 .workbuddy/
 .playwright-cli/
+screenshots/
+test-screenshots/
+__screenshots__/
+playwright-report/
+test-results/
+
+# 系统文件
+.DS_Store
+Thumbs.db
