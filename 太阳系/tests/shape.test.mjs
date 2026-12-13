@@ -159,3 +159,20 @@ test("applyBodyMap：标准材质走 sRGB 解码并把底色重置为白", () =>
   assert.equal(tex.colorSpace, THREE.SRGBColorSpace, "内建管线需要 sRGB 解码");
   assert.equal(mat.color.getHex(), 0xffffff, "底色不重置会乘暗位图");
 });
+
+test("金星浓密云层与全行星/月球柔和晨昏线过渡", () => {
+  const venusCfg = byName("金星");
+  assert.ok(venusCfg.cloudDeck.opacity >= 0.85 && venusCfg.cloudDeck.opacity < 1,
+    "金星可见光云层应高度遮蔽雷达地表并保留 0<opacity<1 约定");
+
+  // 月球与八大行星共用自定义行星着色器（享受相同柔和晨昏线与 sRGB 原样采样）
+  assert.notEqual(MOON_CFG.material, "standard", "月球应与行星共用自定义着色器");
+  const moonMat = makePlanetMaterial(MOON_CFG);
+  assert.equal(moonMat.uniforms.uAtmoRim.value, 0, "无大气月球应关闭大气散射边缘光");
+  assert.ok(Number.isFinite(moonMat.uniforms.uFreq.value));
+
+  const frag = moonMat.fragmentShader;
+  assert.ok(frag.includes("rawNdl") && frag.includes("softStart"), "应使用 C¹ 连续柔和晨昏线斜坡而非硬折点");
+  assert.ok(frag.includes("twTint") && frag.includes("uAtmoWarm"), "大气天体应在晨昏带叠加暖色黄昏散射");
+  assert.ok(!frag.includes("vec3(0.45, 0.62, 1.0)"), "边缘光应随各自大气色变化而非硬编码地球蓝");
+});

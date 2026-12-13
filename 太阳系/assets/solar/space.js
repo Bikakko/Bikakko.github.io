@@ -559,12 +559,11 @@ export function createSpace(scene, renderer) {
   sunGroup.add(sunGlare);
   scene.add(sunGroup);
 
-  // 太阳旁边的体光源（只给标准材质的月球打光；行星使用自定义 shader）
+  // 保留体光源与极弱环境光以兼容 material === "standard" 的回退/测试路径
+  // （当前主场景八大行星与月球均走自定义行星着色器，不读取场景灯）
   const sunLight = new THREE.PointLight(0xfff0d0, 120, 0, 2);
   sunLight.position.set(0, 0, 0);
   scene.add(sunLight);
-
-  // 极弱环境光：只作用于标准材质（月球），行星自定义 shader 不读场景光
   scene.add(new THREE.AmbientLight(0x38456a, 1.15));
 
   // 太阳的屏幕空间指示点：真实半径在全景下不足 0.1px，属于 UI 层

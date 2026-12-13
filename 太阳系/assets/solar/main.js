@@ -188,6 +188,10 @@ function animate() {
     // 最小可见光点：本体投影直径小于 6px 时才亮起，否则淡出
     if (p.dot) updateMinDot(p.dot, p.group.position, p.cfg.radius, camera, innerHeight, PLANET_DOT_STYLE);
     p.mesh.material.uniforms.uTime.value = t;
+    for (const sat of p.satellites) {
+      const u = sat.mesh.material.uniforms;
+      if (u && u.uTime) u.uTime.value = t;
+    }
   }
 
   // 太阳指示点：按投影尺寸淡入淡出，与行星光点同一规则

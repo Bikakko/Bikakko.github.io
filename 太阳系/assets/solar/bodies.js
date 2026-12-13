@@ -182,12 +182,13 @@ const VENUS = defineBody({
   // 光学相机穿不过金星云层，雷达是唯一权威全球地表产品；颜色为 USGS 为增强
   // 小尺度构造做的伪彩色，不是真彩色。来源与处理见 CREDITS.md
   mapUrl: "assets/textures/venus_2k.jpg",
-  // 云层叠层：雷达地表当底、半透明云层罩在上面（见 shaders.js uDeck*）。
-  // 肉眼看到的金星是云层而非地表，故不透明度取 0.62——云层为主、地表构造仍可辨。
+  // 云层叠层：真实人眼近距离飞近金星时，看到的是高反照率（~0.76）极均匀的
+  // 乳白—极淡奶油黄浓硫酸云球；由于可见光下强烈米氏散射会洗平对比度，
+  // 只能辨认出极轻柔、宽阔、丝滑流动的云雾起伏，看不到明显条带或橙红雷达地表。
   // color 按显示空间给（与原样采样的位图同空间混合）；drift 为云顶相对地表的
   // 超自转漂移角速度（rad/s，实时而非模拟时间，与地球云层同一时间基准）
-  cloudDeck: { color: 0xe9dcc0, opacity: 0.62, freq: 2.6, bandAmp: 0.34, drift: 0.012 },
-  atmo: { color: 0xffe4b8, rim: 0.72, power: 5.5 },
+  cloudDeck: { color: 0xf5f0e2, opacity: 0.97, freq: 1.65, bandAmp: 0.16, drift: 0.012 },
+  atmo: { color: 0xfef4dc, warmColor: 0xffdfa8, rim: 0.62, power: 5.8 },
 });
 
 /* ============================================================
@@ -283,8 +284,9 @@ const MOON = defineBody({
 
   moons: 0, moonsAsOf: "2026-11",
   desc: "384,400 km",
-  colorA: 0xb8b4ac,
-  material: "standard",
+  colorA: 0xb8b4ac, colorB: 0x706c66, colorC: 0xd8d4cc,
+  noiseFreq: 4.2, bandAmp: 0,
+  // 与所有行星共用自定义着色器（柔和晨昏线 + 无透视色调偏移的 sRGB 月面贴图）
   // CGI Moon Kit LROC 彩色全球底图（NASA/GSFC/SVS PD），真实陨石坑与月海
   mapUrl: "assets/textures/moon_2k.jpg",
 });

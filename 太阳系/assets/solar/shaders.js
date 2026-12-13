@@ -81,10 +81,10 @@ export function makePlanetMaterial(cfg) {
     uniforms: {
       uTime:      { value: 0 },
       uColorA:    { value: new THREE.Color(cfg.colorA) },
-      uColorB:    { value: new THREE.Color(cfg.colorB) },
-      uColorC:    { value: new THREE.Color(cfg.colorC) },
-      uFreq:      { value: cfg.noiseFreq },
-      uBandAmp:   { value: cfg.bandAmp },
+      uColorB:    { value: new THREE.Color(cfg.colorB ?? cfg.colorA) },
+      uColorC:    { value: new THREE.Color(cfg.colorC ?? cfg.colorA) },
+      uFreq:      { value: cfg.noiseFreq ?? 2.0 },
+      uBandAmp:   { value: cfg.bandAmp ?? 0 },
       uEarth:     { value: cfg.earthLike ? 1 : 0 },
       // 位图渐进增强：未加载时采样 1×1 白图、uHasMap=0 走程序化底色
       uMap:       { value: WHITE_TEX },
@@ -249,24 +249,51 @@ export function makePlanetMaterial(cfg) {
           float da = uTime * uDeckDrift;
           vec3 q = vec3(p.x * cos(da) - p.z * sin(da), p.y, p.x * sin(da) + p.z * cos(da));
 
-          float cn = fbm3(q * uDeckFreq + 7.0, 5);
-          // 纬向条带：金星云层以纬向流为主，条带振幅由 uDeckBand 控制
-          float bandN = fbm3(vec3(q.x * uDeckFreq * 0.7, q.y * uDeckFreq * 2.6, q.z * uDeckFreq * 0.7) + 3.0, 5);
-          float bandWave = sin(q.y * 9.0 + bandN * 4.5) * 0.5 + 0.5;
-          float dens = mix(cn, bandWave, uDeckBand);
+          float lat = q.y;
+          float absLat = abs(lat);
+          // 柔和赤道超自转剪切：低纬流略快，把云雾轻柔铺成微弱大尺度丝状结构
+          float chev = -0.32 * absLat;
+          float cq = cos(chev);
+          float sq = sin(chev);
+          vec3 qChev = vec3(q.x * cq - q.z * sq, lat, q.x * sq + q.z * cq);
 
-          // 云厚处更不透明，薄处透出地表
-          float cover = smoothstep(0.30, 0.70, dens);
-          float alpha = uDeckOpacity * (0.72 + 0.28 * cover);
-          col = mix(col, uDeckColor * (0.94 + 0.10 * cover), alpha);
+          float cn = fbm3(vec3(qChev.x * uDeckFreq * 0.55, qChev.y * uDeckFreq * 1.4, qChev.z * uDeckFreq * 0.55) + 7.0, 5);
+          float wisp = fbm3(vec3(qChev.x * uDeckFreq * 0.9, qChev.y * uDeckFreq * 2.2, qChev.z * uDeckFreq * 0.9) + vec3(cn * 1.4, 3.0, 5.0), 4);
+          // 真实可见光云顶对比极微弱，仅在纬向长流上保留极轻柔的雾层深浅，避免做出气态巨行星硬条纹
+          float bandWave = sin(lat * 5.2 + wisp * 3.2) * 0.5 + 0.5;
+          float dens = mix(mix(cn, wisp, 0.45), bandWave, uDeckBand);
+
+          // 极区云帽更平滑明亮，赤道至高纬渐变成珠光奶油雾球
+          float polarHood = smoothstep(0.48, 0.92, absLat);
+          float cover = mix(smoothstep(0.18, 0.84, dens), 0.78, polarHood * 0.65);
+          float alpha = clamp(uDeckOpacity * (0.98 + 0.02 * cover), 0.0, 0.995);
+          vec3 cloudTint = mix(
+            uDeckColor * vec3(0.955, 0.942, 0.916),
+            uDeckColor * vec3(1.018, 1.015, 1.008),
+            cover
+          ) + vec3(0.024) * polarHood;
+          col = mix(col, cloudTint, alpha);
         }
 
         // 光照：点光源在原点
         vec3 L = normalize(-vWorldPos);
-        float ndl = max(dot(normalize(vNormalW), L), 0.0);
+        float rawNdl = dot(normalize(vNormalW), L);
+        float atmo = clamp(uAtmoRim, 0.0, 1.0);
 
-        // 柔化明暗交界；环的阴影带只衰减直射光，不动环境项
-        float lightAmt = pow(ndl, 0.62) * ringTransmittance(normalize(vPos) * uBodyR);
+        // 晨昏线柔和过渡：
+        // - 无大气天体（水星/月球）保持约 3° 日面半影+月壤漫反射微过渡，消除生硬黑线；
+        // - 有大气天体随大气厚度（uAtmoRim）向背光面延展瑞利暮光缠绕，斜率 C¹ 连续平滑入夜。
+        // 环的阴影带只衰减直射光，不动环境项
+        float wrap = mix(0.06, 0.22, atmo);
+        float u = clamp((rawNdl + wrap) / (1.0 + wrap), 0.0, 1.0);
+        float softStart = smoothstep(0.0, mix(0.24, 0.36, atmo), u);
+        float diff = softStart * pow(u, mix(0.76, 0.64, atmo));
+        float ringShadow = ringTransmittance(normalize(vPos) * uBodyR);
+        float lightAmt = diff * ringShadow;
+
+        // 晨昏带大气前向散射暖色调：只在大气天体的暮光过渡带柔和晕染日落橙/金调
+        float twBand = smoothstep(-wrap, 0.02, rawNdl) * (1.0 - smoothstep(0.02, 0.26, rawNdl));
+        vec3 twTint = mix(vec3(1.0), mix(vec3(1.0), uAtmoWarm, 0.48), twBand * atmo * (0.4 + 0.6 * ringShadow));
 
         // 位图已是 display-referred sRGB（采样值即最终显示值），源图本身含接近
         // 255 的亮区，盘心总增益须 ≈1.0 才能原样复现、避免亮区裁剪；故取
@@ -285,7 +312,8 @@ export function makePlanetMaterial(cfg) {
         vec3 Nv = normalize(mat3(viewMatrix) * vNormalW);
         vec3 V = normalize(-vViewPos);
         float fres = pow(1.0 - max(dot(Nv, V), 0.0), 3.0);
-        vec3 rim = vec3(0.45, 0.62, 1.0) * fres * 0.32 * lightAmt;
+        // 仅含大气的天体叠加自身大气色散射边缘光，无大气天体（水星/月球）不再强加伪蓝边
+        vec3 rim = uAtmoCol * (0.36 * atmo * fres * lightAmt);
 
         // 背光大气边缘散射（凌日 / 日食 / 大相位角新月）：阳光掠过行星大气发生前向散射
         vec3 backlitRim = vec3(0.0);
@@ -293,15 +321,14 @@ export function makePlanetMaterial(cfg) {
           vec3 Lv = normalize(mat3(viewMatrix) * L);
           float backAlign = smoothstep(0.15, 0.94, dot(V, -Lv));
           if (backAlign > 0.0) {
-            float ndlRaw = dot(normalize(vNormalW), L);
-            float grazing = smoothstep(-0.26, 0.12, ndlRaw) * (1.0 - smoothstep(0.18, 0.72, ndlRaw));
+            float grazing = smoothstep(-0.26, 0.12, rawNdl) * (1.0 - smoothstep(0.18, 0.72, rawNdl));
             float atmoFres = pow(1.0 - max(dot(Nv, V), 0.0), uAtmoPower);
-            vec3 atmoCol = mix(uAtmoWarm, uAtmoCol, smoothstep(-0.16, 0.10, ndlRaw));
+            vec3 atmoCol = mix(uAtmoWarm, uAtmoCol, smoothstep(-0.16, 0.10, rawNdl));
             backlitRim = atmoCol * (uAtmoRim * backAlign * grazing * atmoFres);
           }
         }
 
-        vec3 finalCol = col * lightAmt * lightGain + ambient + rim + backlitRim;
+        vec3 finalCol = col * twTint * (lightAmt * lightGain) + ambient + rim + backlitRim;
 
         gl_FragColor = vec4(finalCol, 1.0);
         ${LOGDEPTH_FRAG}
