@@ -366,4 +366,81 @@ test("多次散射（双流漫射场）：α→180° 背光面可见，薄环可
       assert.ok(Number.isFinite(v) && v >= 0, `τ=${tau} ϖ0=${w0} μ0=${a} μ=${b} side=${side} → ${v}`);
     }
   }
+
+  // 6) 前向散射相函数、背光透射增益与土星反照光：归一化、大相位提亮且不冲淡冲日与本影对比
+  const mat = makeRingMaterial(SATURN_CFG);
+  const src = mat.fragmentShader;
+  assert.match(src, /float hgPhase/);
+  assert.match(src, /float ringPhase/);
+  assert.match(src, /float saturnShine/);
+
+  const mixMatch = src.match(/mix\(\s*lambertPhase\(alpha\)\s*,\s*hgPhase\(\s*cosA\s*,\s*([\d.]+)\s*\)\s*,\s*([\d.]+)\s*\)/);
+  assert.ok(mixMatch, 'ringPhase 应调用 mix(lambertPhase(alpha), hgPhase(cosA, g), wFwd)');
+  const g = parseFloat(mixMatch[1]);
+  const wFwd = parseFloat(mixMatch[2]);
+  assert.ok(g > 0 && g < 1, `g 应在 (0, 1) 内，实际 ${g}`);
+  assert.ok(wFwd > 0 && wFwd < 0.5, `wFwd 应在 (0, 0.5) 内，实际 ${wFwd}`);
+
+  const hg = (cosA) => (1 - g * g) / Math.pow(Math.max(1 + g * g + 2 * g * cosA, 1e-4), 1.5);
+  const ringPhase = (a, cosA) => (1 - wFwd) * P_L(a) + wFwd * hg(cosA);
+
+  // 相函数球面积分 ∫P dΩ / 4π = 1
+  const N = 4000;
+  let intVal = 0;
+  for (let i = 0; i < N; i++) {
+    const cosA = -1 + 2 * (i + 0.5) / N;
+    intVal += ringPhase(Math.acos(cosA), cosA) * (2 / N);
+  }
+  assert.ok(Math.abs(intVal / 2 - 1) < 1e-3, `ringPhase 归一化积分应 ≈ 1，实际 ${intVal / 2}`);
+
+  // 大相位角前向散射（α=175°）显著高于纯朗伯
+  const a175 = (175 * PI) / 180;
+  assert.ok(ringPhase(a175, Math.cos(a175)) > 20 * P_L(a175), '175° 前向散射应远高于纯朗伯');
+
+  const boostMatch = src.match(/float transMsBoost = side < 0\.0 \? ([\d.]+) : 1\.0/);
+  const gammaMatch = src.match(/pow\(directMapped,\s*([\d.]+)\)/);
+  const shineMatch = src.match(/return\s+([\d.]+)\s*\*\s*geom\s*\*\s*geom/);
+  assert.ok(boostMatch && gammaMatch && shineMatch, '着色器应保留可校验的透射增益、暗部伽马与反照光系数');
+  const transBoost = parseFloat(boostMatch[1]);
+  const transGamma = parseFloat(gammaMatch[1]);
+  const shineCoef = parseFloat(shineMatch[1]);
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  function evalDisp(km, alphaDeg, m0, m1, dotRL, lit) {
+    const tau = tauAtKm(km);
+    const w0 = ringAlbedoAtKm(km).albedo;
+    const a = (alphaDeg * PI) / 180, cosA = Math.cos(a);
+    const P = () => ringPhase(a, cosA);
+    const IF0 = IF(tau, w0, m0, m1, a, P, 0);
+    const msOnly = IF(tau, w0, m0, m1, a, P, 1) - IF0;
+    const totalIF = IF0 + msOnly * (m0 * m1 < 0 ? transBoost : 1);
+    let directMapped = disp(totalIF * EXPOSURE * lit);
+    if (m0 * m1 < 0 && directMapped > 1e-5) directMapped = Math.pow(directMapped, transGamma);
+    const geom = Math.min(1, SATURN_CFG.shape.equatorialKm / km);
+    const shine = shineCoef * geom * geom * smoothstep(-0.45, 0.75, dotRL) * (1 - Math.exp(-tau * 1.6)) * w0;
+    const shineMapped = disp(shine * EXPOSURE);
+    return directMapped + shineMapped * (1 - 0.65 * directMapped) + w0 * mat.uniforms.uAmbient.value;
+  }
+
+  // 冲日 B 环结构不压平且不饱和
+  const dB1 = evalDisp(105000, 0, 0.3, 0.3, 0.8, 1);
+  const dB2 = evalDisp(117000, 0, 0.3, 0.3, 0.8, 1);
+  assert.ok(dB2 < 0.9, `冲日 B2 不得饱和：${dB2}`);
+  assert.ok((dB2 - dB1) * 255 > 10, `冲日 B2-B1 应保持清晰层次：${(dB2 - dB1) * 255}`);
+
+  // 背光面（α=175°，unlit，典型倾角 μ0=0.25, μ=-0.30）C 环清晰可辨，A 环透光亮于最密 B 环核心（111743 km）
+  const backC = evalDisp(80000, 175, 0.25, -0.30, 0.8, 1);
+  const backB = evalDisp(111743, 175, 0.25, -0.30, 0.8, 1);
+  const backA = evalDisp(128000, 175, 0.25, -0.30, 0.8, 1);
+  assert.ok(backC * 255 > 35, `背光 175° 下 C 环应清晰可见：${backC * 255}/255`);
+  assert.ok(backA > backB, `背光 175° 下 A 环应亮于最密 B 环核心：A=${backA} vs B=${backB}`);
+
+  // 本影对比与昼侧反照光
+  const umbraB = evalDisp(95000, 175, 0.45, -0.45, -0.9, 0);
+  const umbraDayEdgeB = evalDisp(95000, 175, 0.45, -0.45, 0.9, 0);
+  assert.ok(umbraB < 0.04, `夜侧本影应保持深暗剪影：${umbraB}`);
+  assert.ok(umbraDayEdgeB > umbraB + 0.03, `土星昼侧反照光应温和补亮内环：${umbraDayEdgeB} vs ${umbraB}`);
 });

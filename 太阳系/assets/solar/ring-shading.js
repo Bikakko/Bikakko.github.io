@@ -67,8 +67,16 @@ import { SUN_CFG } from "./bodies.js";
 // 只是整体显示增益降了 3 倍。若需重新调高背光可见度，应调 uMsWeight 或
 // 单独抬升透射面的显示增益，而不是把全局曝光拉回去。
 const RING_EXPOSURE = 7.0;
-// 环境项：近似土星反照光，量级远小于直射，只为让本影里的环不至于死黑。
-const RING_AMBIENT = 0.02;
+// 环境项：保留本影区微弱可读轮廓，不破坏土星阴影剪影。
+const RING_AMBIENT = 0.04;
+// 前向散射相函数（Henyey-Greenstein）混合比例与不对称因子 g（冰粒米氏前向散射）。
+const RING_FWD_WEIGHT = 0.22;
+const RING_HG_G = 0.62;
+// 背光面（透射侧）前向多次散射增益与暗部感知提亮指数。
+const RING_TRANS_MS_BOOST = 2.0;
+const RING_TRANS_GAMMA = 0.56;
+// 土星昼半球反照光系数（I/F 空间）。
+const RING_SATURN_SHINE = 0.14;
 // 多次散射的权重。1 = 按双流漫射场近似算出的物理值；调试时可用
 // __dbg.setRing('土星', { msWeight: 0 }) 临时改成 0 做 A/B（关掉它背光面会全黑）。
 const RING_MS_WEIGHT = 1.0;
@@ -130,6 +138,18 @@ export function makeRingMaterial(cfg) {
       // （常数必须是 8/(3π)；写成 8/π 会让 ∫P dΩ/4π = 3，I/F 整体偏大 3 倍。）
       float lambertPhase(float a) {
         return (8.0 / (3.0 * 3.14159265)) * (sin(a) + (3.14159265 - a) * cos(a));
+      }
+
+      // Henyey-Greenstein 前向散射相函数，∫P dΩ/4π = 1；
+      // 约定 cosA = dot(L, V)：α=0° 时 cosA=+1（背向），α=180° 时 cosA=-1（前向峰值）。
+      float hgPhase(float cosA, float g) {
+        float g2 = g * g;
+        return (1.0 - g2) / pow(max(1.0 + g2 + 2.0 * g * cosA, 1e-4), 1.5);
+      }
+
+      // 组合相函数（保持 ∫P dΩ/4π = 1）：近距冲日保留朗伯背向对比，大相位角表现冰尘前向散射光晕。
+      float ringPhase(float alpha, float cosA) {
+        return mix(lambertPhase(alpha), hgPhase(cosA, ${RING_HG_G.toFixed(4)}), ${RING_FWD_WEIGHT.toFixed(4)});
       }
 
       // ---- 多次散射：双流漫射场 + 精确指数逃逸（闭式）----
@@ -216,6 +236,15 @@ export function makeRingMaterial(cfg) {
         return smoothstep(uEqR - w, uEqR + w, dmin);
       }
 
+      // 土星反照光：土星昼半球反射的太阳光照射附近环带（随距质心平方衰减，夜侧本影自然趋零）。
+      float saturnShine(vec3 p, vec3 L, float tau, float w0) {
+        float r = length(p);
+        vec3 rDir = p / max(r, 1e-4);
+        float daySide = smoothstep(-0.45, 0.75, dot(rDir, L));
+        float geom = clamp(uEqR / max(max(r, uEqR), 1e-4), 0.0, 1.0);
+        return ${RING_SATURN_SHINE.toFixed(4)} * geom * geom * daySide * (1.0 - exp(-tau * 1.6)) * w0;
+      }
+
       void main() {
         vec3 N = vec3(0.0, 1.0, 0.0);
         vec3 L = normalize(uSunDir);
@@ -232,8 +261,9 @@ export function makeRingMaterial(cfg) {
         float w0   = alb.a;
         vec3  tint = alb.rgb;
 
-        float alpha = acos(clamp(dot(L, V), -1.0, 1.0));
-        float P = lambertPhase(alpha);
+        float cosAlpha = clamp(dot(L, V), -1.0, 1.0);
+        float alpha = acos(cosAlpha);
+        float P = ringPhase(alpha, cosAlpha);
         float k = w0 * 0.25 * P;
 
         float IF;
@@ -243,8 +273,7 @@ export function makeRingMaterial(cfg) {
           IF = k * (aMu0 / (aMu0 + aMu)) * (1.0 - exp(-tau * (1.0 / aMu0 + 1.0 / aMu)));
           side = 1.0;
         } else {
-          // 背光面：透射。τ 大处两端指数都趋 0 → 暗（真实 B 环背光面确实暗）；
-          // τ 小处 ∝ τ/μ → 亮（C 环与卡西尼缝在背光面反而显眼）。
+          // 背光面：透射。τ 大处两端指数都趋 0 → 暗；τ 小处 ∝ τ/μ → 亮。
           float e0 = exp(-tau / aMu0);
           float e1 = exp(-tau / aMu);
           float d  = aMu0 - aMu;
@@ -256,15 +285,21 @@ export function makeRingMaterial(cfg) {
           side = -1.0;
         }
 
-        // 多次散射（≥2 次）：各向同性，与相位角无关，α→180° 时不为零——
-        // 背光面在镜头朝向太阳时仍然可见，靠的就是这一项。
-        // ϖ0 钳到 0.9：ϖ0→1 时双流解退化（k→0，p²−q²E²→0）。
-        IF += uMsWeight * msScatter(tau, min(w0, 0.9), aMu0, aMu, side);
+        // 多次散射（≥2 次），背光面计入前向透射散射增益；ϖ0 钳到 0.9 防双流退化。
+        float transMsBoost = side < 0.0 ? ${RING_TRANS_MS_BOOST.toFixed(4)} : 1.0;
+        IF += uMsWeight * msScatter(tau, min(w0, 0.9), aMu0, aMu, side) * transMsBoost;
 
         float lit = planetShadow(vLocal, L);
+        float shine = saturnShine(vLocal, L, tau, w0);
 
-        // 显示映射（指数压缩），本影内只剩环境项
-        vec3 col = tint * (1.0 - exp(-IF * uExposure * lit)) + tint * w0 * uAmbient;
+        // 显示映射（指数压缩），背光面附加暗部感知提亮；土星反照光温和补亮内环而非冲淡高光。
+        float directMapped = 1.0 - exp(-IF * uExposure * lit);
+        if (side < 0.0 && directMapped > 1e-5) {
+          directMapped = pow(directMapped, ${RING_TRANS_GAMMA.toFixed(4)});
+        }
+        float shineMapped = 1.0 - exp(-shine * uExposure);
+        vec3 shineTint = tint * vec3(1.04, 0.94, 0.80);
+        vec3 col = tint * directMapped + shineTint * shineMapped * (1.0 - 0.65 * directMapped) + tint * w0 * uAmbient;
 
         // 环对背景的遮挡：沿视线方向斜穿的光学深度
         float a = 1.0 - exp(-tau / aMu);
