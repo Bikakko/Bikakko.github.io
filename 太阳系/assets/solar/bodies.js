@@ -89,11 +89,11 @@ const SUN = defineBody({
   colorA: 0xffd9a0,
   desc: "—", periodLabel: "—", eccLabel: "—", incLabel: "—",
 
-  // 光晕属于视觉层，不属于真实比例；参数留在太阳段内
+  // 光晕属于视觉层，不属于真实比例；参数留在太阳段内（珠白到淡金白 K 冕）
   corona: {
     radii: [1.75, 2.90, 4.20],
-    opacities: [0.58, 0.30, 0.14],
-    colors: [0xff9a3c, 0xffcf80, 0xffe0a8],
+    opacities: [0.50, 0.24, 0.10],
+    colors: [0xffdfba, 0xffefe0, 0xf8f9ff],
   },
 });
 

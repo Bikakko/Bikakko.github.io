@@ -14,10 +14,29 @@ export const SOLAR_RADIUS_KM = 695700;
 // 边缘强度比 I(0)/I(1) = a0 = 0.30（边缘约为中心亮度的 30%）。
 export const LIMB_DARKENING = { a0: 0.30, a1: 0.93, a2: -0.23 };
 
-export function limbDarkening(mu) {
+// 分波段临边昏暗（Cox 2000 表 14.7 趋势：蓝光在边缘衰减更陡、红光更缓），
+// 绿波段严格保持与 LIMB_DARKENING（550 nm）完全一致，三通道和均为 1。
+export const LIMB_DARKENING_RGB = {
+  r: { a0: 0.41, a1: 0.80, a2: -0.21 },
+  g: LIMB_DARKENING,
+  b: { a0: 0.18, a1: 1.07, a2: -0.25 },
+};
+
+function evalLimb(coef, mu) {
   const m = Math.max(0, Math.min(1, mu));
-  const { a0, a1, a2 } = LIMB_DARKENING;
-  return a0 + a1 * m + a2 * m * m;
+  return coef.a0 + coef.a1 * m + coef.a2 * m * m;
+}
+
+export function limbDarkening(mu) {
+  return evalLimb(LIMB_DARKENING, mu);
+}
+
+export function limbColor(mu) {
+  return {
+    r: evalLimb(LIMB_DARKENING_RGB.r, mu),
+    g: evalLimb(LIMB_DARKENING_RGB.g, mu),
+    b: evalLimb(LIMB_DARKENING_RGB.b, mu),
+  };
 }
 
 // 米粒组织尺度（km）：米粒 ~1000 km（寿命 8–20 min），

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  SOLAR_RADIUS_KM, LIMB_DARKENING, limbDarkening,
+  SOLAR_RADIUS_KM, LIMB_DARKENING, LIMB_DARKENING_RGB, limbDarkening, limbColor,
   GRANULE_KM, SUPERGRANULE_KM, granuleFreq, supergranuleFreq,
   DIFF_ROTATION, CARRINGTON_DEG_PER_DAY,
   diffRotationDegPerDay, diffDriftDegPerDay,
@@ -128,4 +128,23 @@ test("倍速播放时放大图案寿命，翻新速率封顶 2 次/秒", () => {
   const maxSlope = 4.51;
   const shear = ((maxSlope * Math.PI) / 180) * (driftCycleDays(2592000) / 8);
   assert.ok(shear < 0.16, `最高倍速可见剪切 ${shear}`);
+});
+
+test("分波段临边昏暗：550nm 与 LIMB_DARKENING 一致，R/G/B 均单调且边缘呈红移暖色", () => {
+  for (const ch of ["r", "g", "b"]) {
+    const c = LIMB_DARKENING_RGB[ch];
+    assert.ok(close(c.a0 + c.a1 + c.a2, 1.0, 1e-12), `${ch} 系数和应为 1`);
+  }
+  assert.deepEqual(LIMB_DARKENING_RGB.g, LIMB_DARKENING);
+  const center = limbColor(1);
+  assert.ok(close(center.r, 1, 1e-12) && close(center.g, 1, 1e-12) && close(center.b, 1, 1e-12));
+  const edge = limbColor(0);
+  assert.ok(edge.r > edge.g && edge.g > edge.b && edge.b > 0, `边缘应 R>G>B>0，实际 ${JSON.stringify(edge)}`);
+  assert.ok(close(edge.g, 0.30, 1e-12));
+  let prev = limbColor(0);
+  for (let i = 1; i <= 20; i++) {
+    const cur = limbColor(i / 20);
+    assert.ok(cur.r >= prev.r - 1e-12 && cur.g >= prev.g - 1e-12 && cur.b >= prev.b - 1e-12);
+    prev = cur;
+  }
 });

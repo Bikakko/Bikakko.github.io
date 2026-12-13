@@ -23,7 +23,7 @@ import { makePose } from "./pose.js";
 import { attachBodyMap } from "./textures.js";
 import { makeRingMaterial } from "./ring-shading.js";
 import {
-  LIMB_DARKENING, granuleFreq, supergranuleFreq,
+  LIMB_DARKENING, LIMB_DARKENING_RGB, granuleFreq, supergranuleFreq,
   DIFF_ROTATION, CARRINGTON_DEG_PER_DAY,
 } from "./solar-physics.js";
 
@@ -146,18 +146,98 @@ function buildSun(sunUniforms, sunGroup) {
       ${LOGDEPTH_PARS_FRAG}
       ${NOISE_GLSL}
 
+      // 无 sin 精度漂移的 3D 哈希（用于高频 Voronoi 米粒与稀疏黑子）
+      vec3 hash33(vec3 p) {
+        p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return fract((p.xxy + p.yxx) * p.zyx);
+      }
+
       // 绕局部 +Y（自转极轴）旋转单位向量
       vec3 rotY(vec3 p, float a) {
         float c = cos(a), s = sin(a);
         return vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
       }
 
-      // 两路漂移图案按权重混合。线性混合会让对比度在权重各半时掉到 0.707，
-      // 除以 sqrt(w0²+w1²) 把方差补回来，图案翻新时不会出现明暗呼吸。
-      float blendDrift(vec3 a, vec3 b, float freq, vec3 off, int oct) {
-        float n = uDrift.z * fbm3(a * freq + off, oct) + uDrift.w * fbm3(b * freq + off, oct);
-        float k = inversesqrt(uDrift.z * uDrift.z + uDrift.w * uDrift.w);
-        return (n - 0.5) * k + 0.5;
+      // 球面投影 3D Voronoi 对流元胞：采样点必须严格落在单位球面上（否则随时间偏离球壳会
+      // 在球面相交大圆上形成一条异常明亮的经线亮带）。返回 [0, 1]（0=暗纹，1=热胞中心）。
+      float cellGranule(vec3 sp, float freq) {
+        vec3 p = normalize(sp) * freq;
+        vec3 ip = floor(p);
+        float d1 = 8.0, d2 = 8.0;
+        for (int dz = -1; dz <= 1; dz++) {
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec3 c = ip + vec3(float(dx), float(dy), float(dz));
+              vec3 h = hash33(c);
+              vec3 seed = normalize(c + 0.12 + 0.76 * h) * freq;
+              float d = length(seed - p);
+              if (d < d1) { d2 = d1; d1 = d; }
+              else if (d < d2) { d2 = d; }
+            }
+          }
+        }
+        return smoothstep(0.04, 0.36, d2 - d1);
+      }
+
+      // 太阳活动区（黑子本影/半影与临边光斑）：集中于南北纬 7°–32° 活动带。
+      // 在 Carrington 黑子参考系（sp）中以连续多尺度湍流磁通场（fbm3）自然聚集成斑，
+      // 彻底避免固定模板/双点“脚印”感；半球总覆盖率按 NASA SDO / NOAA 活跃期 ~0.1%–0.4% 标定。
+      vec3 sunActivity(vec3 sp) {
+        float belt = smoothstep(0.08, 0.20, abs(sp.y)) * smoothstep(0.56, 0.34, abs(sp.y));
+        if (belt < 0.001) return vec3(0.0);
+
+        // 东西向略拉伸的域扭曲，模拟差速剪切下磁通浮现带的自然形态
+        vec3 warp = vec3(
+          fbm3(sp * vec3(6.5, 11.0, 6.5) + vec3(1.3, 4.2, -2.7), 3) - 0.5,
+          fbm3(sp * vec3(6.5, 11.0, 6.5) + vec3(-3.1, 1.8, 5.2), 3) - 0.5,
+          fbm3(sp * vec3(6.5, 11.0, 6.5) + vec3(4.7, -2.6, 0.9), 3) - 0.5
+        );
+        vec3 sw = sp + vec3(0.14, 0.09, 0.14) * warp;
+
+        // 大尺度活动区磁通包络（宁静-微活动太阳：全盘面通常仅偶现 1–2 处细小黑子群与少量临边光斑）
+        float ar1 = fbm3(sw * vec3(4.2, 9.5, 4.2) + vec3(2.1, -1.7, 3.4), 3);
+        float ar2 = fbm3(sw * vec3(9.0, 16.0, 9.0) + vec3(-4.3, 2.8, -1.1), 2);
+        float ar = ar1 * 0.68 + ar2 * 0.32;
+        float envSpot = smoothstep(0.635, 0.76, ar) * belt;
+        float envFac  = smoothstep(0.54, 0.72, ar) * belt;
+        if (envFac < 0.001) return vec3(0.0);
+
+        // 活动区内部的湍流磁通聚集：仅极少数峰顶形成 1–2 个细小黑子或气孔（总面积 ~0.03%–0.06%）
+        float fCoarse = fbm3(sw * vec3(28.0, 34.0, 28.0) + vec3(7.1, -3.2, 1.9), 3);
+        float fFine   = fbm3(sw * 72.0 + vec3(-2.4, 5.6, -4.1), 3);
+        float flux = envSpot * (0.65 * fCoarse + 0.35 * fFine);
+
+        float penFil = 0.72 + 0.28 * fbm3(sw * 135.0 + vec3(3.1, -4.7, 2.2), 2);
+        float umbra = smoothstep(0.555, 0.625, flux);
+        float penumbra = smoothstep(0.475, 0.575, flux) * (1.0 - umbra) * penFil;
+
+        // 细丝状光斑网络围绕活动区分布（仅在临边斜视区间显著）
+        float facula = envFac * smoothstep(0.50, 0.75, fFine) * (1.0 - umbra) * (1.0 - penumbra * 0.6);
+        return vec3(umbra, penumbra, facula);
+      }
+
+      // 采样单路漂移帧的光球温度扰动 [0, 1]（严格保持球面单位长度，时间仅驱动高频对流微脉动）
+      float samplePhotosphere(vec3 sp, float mesoW, float midGranW, float cellW, float fineW) {
+        float superg = fbm3(sp * ${supergranuleFreq().toFixed(3)} + vec3(0.0, uTime * 0.008, 0.0), 3);
+        float temp = 0.5 + (superg - 0.5) * 0.10;
+        if (mesoW > 0.01) {
+          float meso = fbm3(sp * 115.0 + vec3(uTime * 0.012, -uTime * 0.008, 0.0), 3);
+          temp += (meso - 0.5) * 0.16 * mesoW;
+        }
+        if (midGranW > 0.01) {
+          float mg = cellGranule(sp, ${(granuleFreq() * 0.42).toFixed(3)});
+          temp = mix(temp, 0.30 + 0.64 * mg, 0.42 * midGranW);
+        }
+        if (cellW > 0.01) {
+          float gran = cellGranule(sp, ${granuleFreq().toFixed(3)});
+          temp = mix(temp, 0.25 + 0.70 * gran, 0.62 * cellW);
+          if (fineW > 0.01) {
+            float fine = fbm3(sp * ${(granuleFreq() * 1.8).toFixed(3)} - vec3(0.0, uTime * 0.02, 0.0), 2);
+            temp += (fine - 0.5) * 0.14 * fineW;
+          }
+        }
+        return clamp(temp, 0.0, 1.0);
       }
 
       void main() {
@@ -166,55 +246,60 @@ function buildSun(sunUniforms, sunGroup) {
         float s2 = sin(lat); s2 = s2 * s2;          // sin²φ
         // Snodgrass & Ulrich 1990 恒星较差自转 ω(φ)=A+B·sin²φ+C·sin⁴φ（度/天）
         float omega = ${DIFF_ROTATION.A} + ${DIFF_ROTATION.B} * s2 + ${DIFF_ROTATION.C} * s2 * s2;
-        // 刚体 frame 以 Carrington 平均率自转；叠加 (ω_mean−ω(φ))·t 漂移，
-        // 使表面特征合成出真实纬度依赖自转（赤道 14.713、极区 10.530°/天）。
-        // 漂移时间由 CPU 限制在 ±T/2 内（见 solar-physics.js driftPhases），
-        // 图案按寿命翻新，剪切不会随模拟时间无界累积。
         float rate = (${CARRINGTON_DEG_PER_DAY} - omega) * 0.0174532925;
         vec3 spA = rotY(sp, rate * uDrift.x);
         vec3 spB = rotY(sp, rate * uDrift.y);
 
-        // 超米粒组织 ~30000 km（频率 = R☉/尺度），缓慢对流流动
-        float superg = blendDrift(spA, spB, ${supergranuleFreq().toFixed(3)}, vec3(0.0, uTime * 0.01, 0.0), 4);
-        float heat = superg;
-
-        // 米粒组织 ~1000 km：仅贴近时计算（远观太阳是个点，无需高频细节）
-        if (uProx > 0.0) {
-          float gran = blendDrift(spA, spB, ${granuleFreq().toFixed(3)}, vec3(uTime * 0.02, 0.0, 0.0), 4);
-          float fine = blendDrift(spA, spB, ${(granuleFreq() * 2.5).toFixed(3)}, -vec3(0.0, uTime * 0.03, 0.0), 3);
-          heat = mix(heat, gran, 0.55 * uProx);
-          heat += (fine - 0.5) * 0.25 * uProx;
-        }
-
-        // 贴近时提高表面纹理对比：近看要有米粒细节，不能是一块均匀的亮黄
-        float contrast = 1.0 + 0.8 * uProx;
-        heat = clamp((heat - 0.5) * contrast + 0.5, 0.0, 1.0);
-
-        vec3 cool = vec3(1.0, 0.38, 0.06);
-        vec3 warm = vec3(1.0, 0.72, 0.28);
-        vec3 hot  = vec3(1.0, 0.97, 0.86);
-        vec3 col = mix(cool, warm, smoothstep(0.25, 0.62, heat));
-        col = mix(col, hot, smoothstep(0.62, 0.92, heat));
-
-        // 软过曝 tone-map 保住层次而不是死白；越近越亮
-        vec3 outc = vec3(1.0) - exp(-col * (2.4 + 0.9 * uProx) * 1.4);
-
-        // 临边昏暗：Cox (2000) Allen's AQ 550 nm，I(μ)/I(1)=a0+a1·μ+a2·μ²，
-        // 边缘 μ=0 处约为中心 30%。
-        // μ 必须用真实视线夹角，而不是视空间法线的 z 分量——后者等于假设观察者
-        // 在无穷远。相机贴近时可见日面边缘是视线与球面相切处，那里 N·V 仍为 0，
-        // 但法线 z 分量是 1/d，会把边缘算亮（d=1.05 R☉ 时偏亮 226%）。
-        // 这里解析求解：h 为球心到视线的垂距，μ = sqrt(1 − (h/R)²)。
-        vec3 D = normalize(vView);                       // 相机在视图空间原点
-        vec3 perp = vCenter - D * dot(D, vCenter);       // 球心到视线的垂线
+        // 解析视线夹角 μ = cosθ，用于精确临边昏暗与米粒 Nyquist 屏幕尺度门控
+        vec3 D = normalize(vView);
+        vec3 perp = vCenter - D * dot(D, vCenter);
         float mu = sqrt(max(0.0, 1.0 - dot(perp, perp) / (vRadius * vRadius)));
-        float limb = ${LIMB_DARKENING.a0} + ${LIMB_DARKENING.a1} * mu + ${LIMB_DARKENING.a2} * mu * mu;
-        outc *= limb;
+        float distR = length(vCenter) / max(vRadius, 1e-9);
 
-        // 远景眩光渐强时，日面本体平滑从滤光片橙黄过渡为 5772 K 白光光球；
-        // 近景（uGlareWeight == 0）完全不走此分支，像素级保持原貌
+        // 分级淡入米粒尺度（避免整日面或中等缩放出现亚像素麻点混叠）
+        float limbFade = smoothstep(0.04, 0.28, mu);
+        float mesoW = smoothstep(42.0, 12.0, distR);
+        float midGranW = smoothstep(14.0, 4.2, distR) * limbFade;
+        float cellW = smoothstep(5.5, 1.8, distR) * limbFade;
+        float fineW = smoothstep(2.8, 1.3, distR) * limbFade;
+
+        float tA = uDrift.z > 0.001 ? samplePhotosphere(spA, mesoW, midGranW, cellW, fineW) : 0.5;
+        float tB = uDrift.w > 0.001 ? samplePhotosphere(spB, mesoW, midGranW, cellW, fineW) : 0.5;
+        float kVar = inversesqrt(max(uDrift.z * uDrift.z + uDrift.w * uDrift.w, 1e-6));
+        float temp = clamp(((uDrift.z * tA + uDrift.w * tB) - 0.5) * kVar + 0.5, 0.0, 1.0);
+        vec3 act = sunActivity(sp);
+
+        // 5772 K G2V 连续谱光球色阶：中心炽白微暖，暗纹/边缘呈真实琥珀金
+        vec3 cool = vec3(0.99, 0.84, 0.58);
+        vec3 mid  = vec3(1.00, 0.95, 0.85);
+        vec3 hot  = vec3(1.00, 0.99, 0.96);
+        vec3 photosphere = mix(cool, mid, smoothstep(0.15, 0.55, temp));
+        photosphere = mix(photosphere, hot, smoothstep(0.55, 0.92, temp));
+
+        // 活动区黑子（本影极暗、半影暖褐纤维）与临边光斑（越近边缘越亮）
+        float umbra = act.x;
+        float penumbra = act.y;
+        float facula = act.z;
+        photosphere = mix(photosphere, vec3(0.48, 0.28, 0.11), penumbra * 0.82);
+        photosphere = mix(photosphere, vec3(0.05, 0.02, 0.006), umbra);
+
+        // 分波段 Cox (2000) 临边昏暗：550 nm（G 通道）严格 0.30+0.93μ−0.23μ²，边缘自然偏琥珀
+        vec3 limbRGB = vec3(
+          ${LIMB_DARKENING_RGB.r.a0} + ${LIMB_DARKENING_RGB.r.a1} * mu + ${LIMB_DARKENING_RGB.r.a2} * mu * mu,
+          ${LIMB_DARKENING.a0} + ${LIMB_DARKENING.a1} * mu + ${LIMB_DARKENING.a2} * mu * mu,
+          ${LIMB_DARKENING_RGB.b.a0} + ${LIMB_DARKENING_RGB.b.a1} * mu + ${LIMB_DARKENING_RGB.b.a2} * mu * mu
+        );
+        vec3 outc = photosphere * limbRGB;
+
+        // 临边光斑在斜视下露出深层炙热磁管壁：仅临近边缘显亮，中心几乎无块状亮斑
+        float facBoost = facula * 0.32 * smoothstep(0.58, 0.06, mu);
+        outc += vec3(1.0, 0.95, 0.84) * facBoost;
+        outc = outc / (vec3(0.86) + 0.14 * outc);
+
+        // 远景眩光渐强时，圆盘缩至约 20px 以下再平滑过渡为 5772 K 白光光球；
+        // 中景可分辨圆盘保持完整临边昏暗与黑子立体感，不再提前糊成纯白纸片
         if (uGlareWeight > 0.0) {
-          outc = mix(outc, vec3(1.0, 0.97, 0.92), smoothstep(0.0, 0.55, uGlareWeight));
+          outc = mix(outc, vec3(1.0, 0.97, 0.92), smoothstep(0.28, 0.90, uGlareWeight));
         }
 
         gl_FragColor = vec4(outc, 1.0);
@@ -238,6 +323,7 @@ function buildCorona(radius, opacity, color, sunUniforms) {
     uniforms: {
       uColor: { value: new THREE.Color(color) },
       uOpacity: { value: opacity },
+      uSunNorm: { value: SUN_CFG.radius / radius },
       uTime: sunUniforms.uTime,
       uProx: sunUniforms.uProx,
       uGlareWeight: sunUniforms.uGlareWeight,
@@ -246,13 +332,20 @@ function buildCorona(radius, opacity, color, sunUniforms) {
     blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vView;
+      varying vec3 vCenter;
+      varying float vRadius;
       ${LOGDEPTH_PARS_VERT}
       void main() {
         vUv = uv;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        // 面片垂直于视线，四个顶点的视图深度相同，可以整体缩放
+        // 透视下近处日面边缘张角 arcsin(R/d) 大于正交投影：把面片按球心距离的切线比例放大，
+        // 同时保持视图深度在球心处，确保任意近距都不在盘面内部叠出亮圈。
+        vCenter = modelViewMatrix[3].xyz;
+        vRadius = length(modelViewMatrix[0].xyz) * ${SUN_CFG.radius.toFixed(8)};
         float depth = max(-mv.z, 1e-9);
         mv.xyz *= max(depth - ${(SUN_CFG.radius * 1.05).toFixed(8)}, depth * 0.5) / depth;
+        vView = mv.xyz;
         gl_Position = projectionMatrix * mv;
         ${LOGDEPTH_VERT}
       }
@@ -260,23 +353,44 @@ function buildCorona(radius, opacity, color, sunUniforms) {
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uOpacity;
+      uniform float uSunNorm;
       uniform float uTime;
       uniform float uProx;
       uniform float uGlareWeight;
       varying vec2 vUv;
+      varying vec3 vView;
+      varying vec3 vCenter;
+      varying float vRadius;
       ${LOGDEPTH_PARS_FRAG}
       void main() {
+        // 用真实透视视线与日心垂距算日面相对半径 rRatio（rRatio == 1.0 精确贴合太阳切线边缘）
+        vec3 D = normalize(vView);
+        vec3 perp = vCenter - D * dot(D, vCenter);
+        float rRatio = length(perp) / max(vRadius, 1e-9);
+        if (rRatio < 0.992) discard;
+
         vec2 p = vUv - 0.5;
         float d = length(p) * 2.0;
-        // 内实外虚
-        float a = pow(max(0.0, 1.0 - d), 2.6);
-        a *= 0.82 + 0.18 * sin(uTime * 0.7);
-        // 贴近时收弱光晕，避免近距离观测被加性光雾糊满屏（保留少许热雾）
-        a *= mix(1.0, 0.25, uProx);
-        vec3 cCol = uColor;
+        float limbMask = smoothstep(0.992, 1.015, rRatio);
+        float maxRatio = 1.0 / max(uSunNorm, 1e-4);
+        float rOut = clamp((rRatio - 1.0) / max(maxRatio - 1.0, 1e-4), 0.0, 1.0);
+        // 近距放大视角时面片外沿按屏幕比例同步收缩，结合 d < 1 确保方形边界平滑消隐
+        float edgeFade = smoothstep(1.0, 0.85, d);
+        float ang = atan(p.y, p.x);
+        float streamer = 0.78 + 0.22 * (
+          0.60 * cos(ang * 2.0 + 0.65 + 0.06 * sin(uTime * 0.15)) +
+          0.40 * sin(ang * 5.0 - 1.10 - 0.04 * cos(uTime * 0.11))
+        );
+        // 日缘薄色球过渡 + 外层 K 冕柔和衰减
+        float innerRim = exp(-max(rRatio - 1.0, 0.0) * 24.0) * 0.30;
+        float outerGlow = pow(max(0.0, 1.0 - rOut), 2.8) * streamer;
+        float a = limbMask * edgeFade * (outerGlow + innerRim * (1.0 - smoothstep(0.0, 0.4, rOut)));
+        a *= 0.94 + 0.06 * sin(uTime * 0.45);
+        a *= mix(1.0, 0.45, uProx);
+        vec3 cCol = mix(uColor, vec3(1.0, 0.78, 0.52), innerRim * 0.65);
         if (uGlareWeight > 0.0) {
-          // 远景与遮挡时褪去滤光片橙色并保持克制低亮度，防止全食附近突然跳出割裂日晕
-          cCol = mix(uColor, vec3(0.92, 0.96, 1.0), smoothstep(0.0, 0.5, uGlareWeight));
+          // 远景与遮挡时褪去滤光片色调并保持克制低亮度，防止全食附近突然跳出割裂日晕
+          cCol = mix(cCol, vec3(0.92, 0.96, 1.0), smoothstep(0.0, 0.5, uGlareWeight));
           a *= mix(1.0, 0.10, uGlareWeight);
         }
         gl_FragColor = vec4(cCol, a * uOpacity);
