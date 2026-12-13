@@ -203,7 +203,8 @@ const buildRealFrag = (L) => {
   uniform float uFocalPx;       // (viewH/2) / tan(fov/2)
   uniform vec4  uSunV;          // (视空间太阳单位方向, sin(aS))
   uniform float uOccCount;      // 精确 3D 遮挡体数量（≤ 4）
-  uniform vec4  uOccV[${MAX_OCC}]; // (视空间天体单位方向, sin(aB))
+  uniform vec4  uOccV[${MAX_OCC}]; // (拉伸空间天体单位方向, sin(aB))
+  uniform vec4  uOccPoleV[${MAX_OCC}]; // (视空间极轴单位向量, 极/赤道扁率比 s)
   uniform vec4  uSunSamples[${MAX_SAMPLES}]; // (x, y, exposedOcc, fullOcc)
   varying vec2 vPx;
   varying vec3 vRayV;
@@ -244,9 +245,24 @@ const buildRealFrag = (L) => {
         for (int j = 0; j < ${MAX_OCC}; j++) {
           if (float(j) >= uOccCount) break;
           vec4 oc = uOccV[j];
+          vec4 op = uOccPoleV[j];
+          float s = op.w;
+          vec3 rS = ray;
+          float scaleJ = 1.0;
+          if (s < 0.9999) {
+            // 扁球行星沿极轴 op.xyz 拉伸 1/s 后化为赤道半径的球体，再用 Jacobian scaleJ 换算回真实屏幕像素距离
+            float k = 1.0 / s - 1.0;
+            rS = normalize(ray + k * dot(ray, op.xyz) * op.xyz);
+            vec3 nRaw = oc.xyz - dot(rS, oc.xyz) * rS;
+            float nLen = length(nRaw);
+            if (nLen > 1e-6) {
+              float nu = dot(nRaw / nLen, op.xyz);
+              scaleJ = sqrt(max(0.01, 1.0 - (1.0 - s * s) * nu * nu));
+            }
+          }
           float aB = asin(clamp(oc.w, 0.0, 1.0));
-          float thOcc = atan(length(cross(ray, oc.xyz)), dot(ray, oc.xyz));
-          dOccMin = min(dOccMin, (thOcc - aB) * uFocalPx);
+          float thOcc = atan(length(cross(rS, oc.xyz)), dot(rS, oc.xyz));
+          dOccMin = min(dOccMin, (thOcc - aB) * scaleJ * uFocalPx);
         }
 
         // 到「真正露出日面」的精确距离与透明感防护：
@@ -386,6 +402,7 @@ export function makeSunGlare(lookName = glareLookName()) {
   const frag = lookName === "milestone" ? buildMilestoneFrag(look) : buildRealFrag(look);
   const sampleArray = Array.from({ length: MAX_SAMPLES }, () => new THREE.Vector4(0, 0, 0, 0));
   const occArray = Array.from({ length: MAX_OCC }, () => new THREE.Vector4(0, 0, -1, 0));
+  const occPoleArray = Array.from({ length: MAX_OCC }, () => new THREE.Vector4(0, 1, 0, 1));
   const shared = {
     uTime: { value: 0 },
     uViewport: { value: new THREE.Vector2(1, 1) },
@@ -406,6 +423,7 @@ export function makeSunGlare(lookName = glareLookName()) {
     uSunV: { value: new THREE.Vector4(0, 0, -1, 0) },
     uOccCount: { value: 0 },
     uOccV: { value: occArray },
+    uOccPoleV: { value: occPoleArray },
     uSunSamples: { value: sampleArray },
   };
   const geo = new THREE.PlaneGeometry(2, 2);
@@ -436,7 +454,10 @@ export function makeSunGlare(lookName = glareLookName()) {
 }
 
 const _v = new THREE.Vector3();
+const _vSunS = new THREE.Vector3();
 const _vOcc = new THREE.Vector3();
+const _vPole = new THREE.Vector3();
+const _rotM3 = new THREE.Matrix3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
@@ -492,23 +513,45 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
     if (_v.lengthSq() > 0) _v.normalize();
     u.uSunV.value.set(_v.x, _v.y, _v.z, sSin);
 
-    // 筛选在太阳之前的最近前景遮挡体（≤ MAX_OCC），传给着色器做精确 3D 球面边界求交
+    // 筛选在太阳之前的最近前景遮挡体（≤ MAX_OCC），扁球行星先在视空间沿极轴拉伸 1/s 化为球体再传递
+    _rotM3.setFromMatrix4(camera.matrixWorldInverse);
     const nearOccs = [];
     for (const b of bodies) {
       const db = camera.position.distanceTo(b.pos);
       if (!(db > 0) || db >= camDist) continue;
       _vOcc.copy(b.pos).applyMatrix4(camera.matrixWorldInverse);
       if (_vOcc.z >= 0) continue;
+
+      const eqR = b.eqRadius > 0 ? b.eqRadius : b.radius;
+      const s = b.polarRatio > 0 && b.polarRatio < 1 && b.pole ? b.polarRatio : 1;
+      if (s < 1) {
+        _vPole.set(b.pole.x, b.pole.y, b.pole.z).applyMatrix3(_rotM3).normalize();
+        const k = 1 / s - 1;
+        _vOcc.addScaledVector(_vPole, k * _vOcc.dot(_vPole));
+        _vSunS.copy(_v).addScaledVector(_vPole, k * _v.dot(_vPole)).normalize();
+      } else {
+        _vPole.set(0, 1, 0);
+        _vSunS.copy(_v);
+      }
+
       const len = _vOcc.length();
       if (!(len > 0)) continue;
       _vOcc.divideScalar(len);
-      const aB = Math.asin(Math.min(1, b.radius / db));
+      const sinB = Math.min(1, eqR / len);
+      const aB = Math.asin(sinB);
       const th = Math.atan2(
-        Math.hypot(_v.y * _vOcc.z - _v.z * _vOcc.y, _v.z * _vOcc.x - _v.x * _vOcc.z, _v.x * _vOcc.y - _v.y * _vOcc.x),
-        _v.x * _vOcc.x + _v.y * _vOcc.y + _v.z * _vOcc.z,
+        Math.hypot(
+          _vSunS.y * _vOcc.z - _vSunS.z * _vOcc.y,
+          _vSunS.z * _vOcc.x - _vSunS.x * _vOcc.z,
+          _vSunS.x * _vOcc.y - _vSunS.y * _vOcc.x,
+        ),
+        _vSunS.x * _vOcc.x + _vSunS.y * _vOcc.y + _vSunS.z * _vOcc.z,
       );
-      if ((th - aB) * focalPx <= sizePx) {
-        nearOccs.push({ x: _vOcc.x, y: _vOcc.y, z: _vOcc.z, sinB: Math.min(1, b.radius / db), db });
+      if ((th - aB) * s * focalPx <= sizePx) {
+        nearOccs.push({
+          x: _vOcc.x, y: _vOcc.y, z: _vOcc.z, sinB,
+          px: _vPole.x, py: _vPole.y, pz: _vPole.z, s, db,
+        });
       }
     }
     nearOccs.sort((a, b) => a.db - b.db);
@@ -516,6 +559,7 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
     for (let i = 0; i < occCount; i++) {
       const o = nearOccs[i];
       u.uOccV.value[i].set(o.x, o.y, o.z, o.sinB);
+      u.uOccPoleV.value[i].set(o.px, o.py, o.pz, o.s);
     }
 
     _right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();

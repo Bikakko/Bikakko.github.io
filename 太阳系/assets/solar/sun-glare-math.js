@@ -85,12 +85,10 @@ export function circleOverlapArea(r1, r2, d) {
   return r1 * r1 * a1 + r2 * r2 * a2 - 0.5 * Math.sqrt(term);
 }
 
-/* ---------- 遮挡 ----------
-   bodies：[{ pos: {x,y,z}, radius }]，世界坐标。
-   对每个在太阳之前的天体，按「日面角半径 aS」与「天体角半径 aB」求双圆相交面积：
-   - 凌日（aB < aS）：精确按覆盖面积扣减（1% 面积的小行星只减 1% 光通量，不再减半）
-   - 掩食（aB ≥ aS）：日面较小时取 softRad 展开过渡带并钳至不超过 aB，
-     保证正前方全食时一定归零、边缘相切时平滑淡出。 */
+/* ---------- 遮挡（支持扁球行星） ----------
+   bodies：[{ pos: {x,y,z}, radius, eqRadius?, polarRatio?, pole? }]，世界坐标。
+   扁球体沿自转极轴 u 拉伸 1/s（s = 极/赤道）即还原为半径 eqRadius 的球体：
+   赤道方向角半径取 eqRadius、极区取 s·eqRadius，中间纬度按精确椭球轮廓过渡。 */
 export function sunVisibility(cam, sun, sunRadius, bodies, softRad = 0) {
   const sx = sun.x - cam.x, sy = sun.y - cam.y, sz = sun.z - cam.z;
   const ds = Math.hypot(sx, sy, sz);
@@ -102,14 +100,49 @@ export function sunVisibility(cam, sun, sunRadius, bodies, softRad = 0) {
     const bx = b.pos.x - cam.x, by = b.pos.y - cam.y, bz = b.pos.z - cam.z;
     const db = Math.hypot(bx, by, bz);
     if (!(db > 0) || db >= ds) continue;         // 天体在太阳之后：不遮挡
-    if (db <= b.radius) return 0;                // 相机在天体内部（正常操作到不了）
-    // 角距用叉积/点积的 atan2 求，小角度下比 acos 稳
-    const cx = sy * bz - sz * by;
-    const cy = sz * bx - sx * bz;
-    const cz = sx * by - sy * bx;
-    const sep = Math.atan2(Math.hypot(cx, cy, cz), sx * bx + sy * by + sz * bz);
-    const aB = Math.asin(Math.min(1, b.radius / db));
-    const rS = aB >= aS ? Math.min(aB, Math.max(aS, soft * 0.5)) : aS;
+
+    const s = b.polarRatio > 0 && b.polarRatio < 1 && b.pole ? b.polarRatio : 1;
+    const eqR = b.eqRadius > 0 ? b.eqRadius : b.radius;
+
+    let vsx = sx, vsy = sy, vsz = sz;
+    let vbx = bx, vby = by, vbz = bz;
+    let aSEff = aS;
+
+    if (s < 1) {
+      const ux = b.pole.x, uy = b.pole.y, uz = b.pole.z;
+      const k = 1 / s - 1;
+      const bDot = bx * ux + by * uy + bz * uz;
+      vbx = bx + k * bDot * ux;
+      vby = by + k * bDot * uy;
+      vbz = bz + k * bDot * uz;
+      const sDot = sx * ux + sy * uy + sz * uz;
+      vsx = sx + k * sDot * ux;
+      vsy = sy + k * sDot * uy;
+      vsz = sz + k * sDot * uz;
+
+      // 沿日心→天体边缘法向 m 估算日面圆盘在拉伸空间中的有效张角
+      const sHatX = sx / ds, sHatY = sy / ds, sHatZ = sz / ds;
+      const bHatX = bx / db, bHatY = by / db, bHatZ = bz / db;
+      const bsDot = bHatX * sHatX + bHatY * sHatY + bHatZ * sHatZ;
+      const mx = bHatX - bsDot * sHatX;
+      const my = bHatY - bsDot * sHatY;
+      const mz = bHatZ - bsDot * sHatZ;
+      const mLen = Math.hypot(mx, my, mz);
+      if (mLen > 1e-9) {
+        const mu = (mx * ux + my * uy + mz * uz) / mLen;
+        aSEff = aS * Math.sqrt(1 + (1 / (s * s) - 1) * mu * mu);
+      }
+    }
+
+    const dbS = Math.hypot(vbx, vby, vbz);
+    if (dbS <= eqR) return 0;                    // 相机在天体内部（正常操作到不了）
+
+    const cx = vsy * vbz - vsz * vby;
+    const cy = vsz * vbx - vsx * vbz;
+    const cz = vsx * vby - vsy * vbx;
+    const sep = Math.atan2(Math.hypot(cx, cy, cz), vsx * vbx + vsy * vby + vsz * vbz);
+    const aB = Math.asin(Math.min(1, eqR / dbS));
+    const rS = aB >= aSEff ? Math.min(aB, Math.max(aSEff, soft * 0.5)) : aSEff;
     if (rS <= 0) {
       if (sep <= aB) return 0;
       continue;
@@ -120,9 +153,9 @@ export function sunVisibility(cam, sun, sunRadius, bodies, softRad = 0) {
   return vis;
 }
 
-/* ---------- 遮挡体投影到日面像素平面 ----------
+/* ---------- 遮挡体投影到日面像素平面（含扁球投影椭圆） ----------
    输入相机正交基（right, up, forward，均为单位向量）与焦距像素 focalPx = (viewH/2)/tan(fov/2)。
-   返回太阳之前且落入 maxDistPx 范围内的天体：[{ ox, oy, rPx, dist }]，
+   返回太阳之前且落入 maxDistPx 范围内的天体：[{ ox, oy, rPx, dist, ux, uy, sApp }]，
    坐标与 sun-glare 片元里的 vPx 一致（以日心为原点、+x 右、+y 上，CSS 像素）。 */
 export function projectOccluders(camPos, right, up, forward, focalPx, sunPos, bodies, maxDistPx) {
   if (!(focalPx > 0)) return [];
@@ -139,8 +172,9 @@ export function projectOccluders(camPos, right, up, forward, focalPx, sunPos, bo
     const bx = b.pos.x - camPos.x, by = b.pos.y - camPos.y, bz = b.pos.z - camPos.z;
     const db = Math.hypot(bx, by, bz);
     if (!(db > 0) || db >= ds) continue;
-    if (db <= b.radius) {
-      out.push({ ox: 0, oy: 0, rPx: 1e6, dist: db });
+    const eqR = b.eqRadius > 0 ? b.eqRadius : b.radius;
+    if (db <= eqR) {
+      out.push({ ox: 0, oy: 0, rPx: 1e6, dist: db, ux: 0, uy: 1, sApp: 1 });
       continue;
     }
     const bFwd = bx * forward.x + by * forward.y + bz * forward.z;
@@ -149,9 +183,28 @@ export function projectOccluders(camPos, right, up, forward, focalPx, sunPos, bo
     const bY = ((bx * up.x + by * up.y + bz * up.z) / bFwd) * focalPx;
     const ox = bX - sX;
     const oy = bY - sY;
-    const rPx = (b.radius / Math.sqrt(db * db - b.radius * b.radius)) * focalPx;
+    const rPx = (eqR / Math.sqrt(db * db - eqR * eqR)) * focalPx;
+
+    let ux = 0, uy = 1, sApp = 1;
+    const s = b.polarRatio > 0 && b.polarRatio < 1 && b.pole ? b.polarRatio : 1;
+    if (s < 1) {
+      const dx = bx / db, dy = by / db, dz = bz / db;
+      const uDotD = b.pole.x * dx + b.pole.y * dy + b.pole.z * dz;
+      const px = b.pole.x - uDotD * dx;
+      const py = b.pole.y - uDotD * dy;
+      const pz = b.pole.z - uDotD * dz;
+      const sinTilt = Math.min(1, Math.hypot(px, py, pz));
+      sApp = Math.sqrt(Math.max(0.01, 1 - (1 - s * s) * sinTilt * sinTilt));
+      if (sinTilt > 1e-4) {
+        const rx = px * right.x + py * right.y + pz * right.z;
+        const ry = px * up.x + py * up.y + pz * up.z;
+        const rLen = Math.hypot(rx, ry);
+        if (rLen > 1e-6) { ux = rx / rLen; uy = ry / rLen; }
+      }
+    }
+
     if (Math.hypot(ox, oy) - rPx <= maxDistPx) {
-      out.push({ ox, oy, rPx, dist: db });
+      out.push({ ox, oy, rPx, dist: db, ux, uy, sApp });
     }
   }
   out.sort((a, b) => a.dist - b.dist);
@@ -226,7 +279,20 @@ export function computeSolarExposure(discPx, occList, vis, outSamples, maxSample
     let wk = 1;
     for (let j = 0; j < active.length; j++) {
       const o = active[j];
-      const dEdge = Math.hypot(px - o.ox, py - o.oy) - o.rPx;
+      const dx = px - o.ox, dy = py - o.oy;
+      let dEdge;
+      if (o.sApp > 0 && o.sApp < 1) {
+        const proj = dx * o.ux + dy * o.uy;
+        const k2 = 1 / o.sApp - 1;
+        const sx = dx + k2 * proj * o.ux;
+        const sy = dy + k2 * proj * o.uy;
+        const sLen = Math.hypot(sx, sy);
+        const nu = sLen > 1e-6 ? (sx * o.ux + sy * o.uy) / sLen : 0;
+        const scaleJ = Math.sqrt(Math.max(0.01, 1 - (1 - o.sApp * o.sApp) * nu * nu));
+        dEdge = (sLen - o.rPx) * scaleJ;
+      } else {
+        dEdge = Math.hypot(dx, dy) - o.rPx;
+      }
       wk *= smoothstep01((dEdge + edgeSoft) / (2 * edgeSoft));
     }
     weights[i] = wk;
@@ -243,7 +309,13 @@ export function computeSolarExposure(discPx, occList, vis, outSamples, maxSample
   const d = Math.hypot(dom.ox, dom.oy);
   const nx = d > 1e-6 ? -dom.ox / d : 1;
   const ny = d > 1e-6 ? -dom.oy / d : 0;
-  const tMin = Math.max(-discPx, Math.min(discPx, dom.rPx - d));
+  let domREff = dom.rPx;
+  if (dom.sApp > 0 && dom.sApp < 1 && d > 1e-6) {
+    const c = nx * dom.ux + ny * dom.uy;
+    // 椭圆沿 (nx, ny) 的支撑半径近似：rEq / sqrt(cos²/s² + sin²)
+    domREff = dom.rPx / Math.sqrt(1 + (1 / (dom.sApp * dom.sApp) - 1) * c * c);
+  }
+  const tMin = Math.max(-discPx, Math.min(discPx, domREff - d));
   const rMid = 0.5 * (tMin + discPx);
   const anaCx = nx * rMid;
   const anaCy = ny * rMid;

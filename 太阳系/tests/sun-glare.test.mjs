@@ -282,3 +282,46 @@ test("遮挡连续性：行星从完全露出扫到全食过程无跳变抖动",
     prevSpread = exp.sampleSpreadPx;
   }
 });
+
+test("扁球行星遮挡：极区按极半径露出、赤道按赤道半径遮挡，且投影椭圆与倾角自洽", () => {
+  const d = 5, eqR = 1, s = 0.85;
+  const pole = { x: 0, y: 1, z: 0 };
+  const right = { x: 1, y: 0, z: 0 };
+  const up = { x: 0, y: 1, z: 0 };
+  const fwd = { x: 0, y: 0, z: -1 };
+  const focalPx = (1080 / 2) / Math.tan(48 * Math.PI / 360);
+
+  // 把扁球放到日心左侧（赤道方向隔着太阳）：相切角距应为 asin(eqR / d)
+  const thetaEq = Math.asin(eqR / d);
+  const eqBody = {
+    pos: { x: d * Math.sin(thetaEq), y: 0, z: CAM.z - d * Math.cos(thetaEq) },
+    radius: eqR * 0.95, eqRadius: eqR, polarRatio: s, pole,
+  };
+  const vEq = sunVisibility(CAM, SUN, SUN_R, [eqBody]);
+  assert.ok(vEq > 0.48 && vEq < 0.54, `赤道边缘压住日心时应约露出一半，实得 ${vEq}`);
+
+  // 把同一颗扁球放到日心下方（极轴方向隔着太阳，角距取极半径对应的 asin(s * eqR / d)）
+  const thetaPol = Math.asin((s * eqR) / d);
+  const polBody = {
+    pos: { x: 0, y: d * Math.sin(thetaPol), z: CAM.z - d * Math.cos(thetaPol) },
+    radius: eqR * 0.95, eqRadius: eqR, polarRatio: s, pole,
+  };
+  const vPol = sunVisibility(CAM, SUN, SUN_R, [polBody]);
+  assert.ok(vPol > 0.48 && vPol < 0.56, `极区压扁处应按极半径约露出一半，实得 ${vPol}`);
+
+  // 若在赤道角距（thetaEq）处改用极向偏移，太阳应该完全露出（vis ≈ 1）
+  const polClear = {
+    pos: { x: 0, y: d * Math.sin(thetaEq), z: CAM.z - d * Math.cos(thetaEq) },
+    radius: eqR * 0.95, eqRadius: eqR, polarRatio: s, pole,
+  };
+  assert.equal(sunVisibility(CAM, SUN, SUN_R, [polClear]), 1);
+
+  // 极轴正对相机（pole = fwd）时视轮廓应退化为圆（sApp ≈ 1）；垂直视线时 sApp ≈ s
+  const sideProj = projectOccluders(CAM, right, up, fwd, focalPx, SUN, [polBody], 500);
+  assert.ok(Math.abs(sideProj[0].sApp - s) < 0.03);
+  const poleOnProj = projectOccluders(
+    CAM, right, up, fwd, focalPx, SUN,
+    [{ ...polBody, pole: { x: 0, y: 0, z: -1 } }], 500,
+  );
+  assert.ok(poleOnProj[0].sApp > 0.97, `极轴对向相机时表观扁率应接近圆，实得 ${poleOnProj[0].sApp}`);
+});

@@ -6,7 +6,7 @@
    - 光速可视化：波前球面默认跟随 simTime，标尺可独立预览（?light=1 / L 键）
    ============================================================ */
 import * as THREE from "three";
-import { Q, qStatic, qFocus } from "./config.js";
+import { Q, qStatic, qFocus, kmToUnit } from "./config.js";
 import { SUN_CFG, MOON_CFG } from "./bodies.js";
 import { createSpace } from "./space.js";
 import { updatePlanets, updateSun } from "./body-system.js";
@@ -112,9 +112,20 @@ const MOON_DOT_STYLE   = { maxOpacity: 0.50, sizeMax: 9,  sizeMin: 4, sizeSlope:
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 
 const tmpV = new THREE.Vector3();
-// 太阳眩光的遮挡体：八颗行星 + 月球（世界坐标，每帧取本帧位置）
-const occluders = planets.map(p => ({ pos: p.group.position, radius: p.cfg.radius }));
-if (moonMesh) occluders.push({ pos: tmpV, radius: MOON_CFG.radius });
+const tmpPole = new THREE.Vector3();
+// 太阳眩光的遮挡体：八颗行星（带扁率与实时极轴）+ 月球（球体）
+const occluders = planets.map((p) => {
+  const shape = p.cfg.shape;
+  return {
+    pos: p.group.position,
+    radius: p.cfg.radius,
+    eqRadius: shape ? kmToUnit(shape.equatorialKm) : p.cfg.radius,
+    polarRatio: shape ? shape.polarKm / shape.equatorialKm : 1,
+    qPole: p.pose.qPole,
+    pole: { x: 0, y: 1, z: 0 },
+  };
+});
+if (moonMesh) occluders.push({ pos: tmpV, radius: MOON_CFG.radius, eqRadius: MOON_CFG.radius, polarRatio: 1 });
 let prevMs = performance.now();
 
 function animate() {
@@ -146,10 +157,18 @@ function animate() {
   for (const p of planets) updateRingShading(p, camera);
 
   // 太阳远景眩光：日面像素半径、距离尺度与遮挡可见度都要用本帧相机；
-  // 先刷新月球父级矩阵，防止月球位置滞后一帧导致遮挡闪烁
+  // 先刷新月球父级矩阵并同步各扁球行星的世界空间极轴，防止位置/扁率朝向滞后
   if (moonMesh) {
     if (moonMesh.parent) moonMesh.parent.updateMatrixWorld();
     moonMesh.getWorldPosition(tmpV);
+  }
+  for (const occ of occluders) {
+    if (occ.qPole) {
+      tmpPole.set(0, 1, 0).applyQuaternion(occ.qPole).normalize();
+      occ.pole.x = tmpPole.x;
+      occ.pole.y = tmpPole.y;
+      occ.pole.z = tmpPole.z;
+    }
   }
   const glare = updateSunGlare(
     sunGlare, camera, innerWidth, innerHeight, ORIGIN, SUN_CFG.radius, occluders,
