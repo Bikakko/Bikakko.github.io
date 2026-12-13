@@ -4,8 +4,8 @@ import { AU_UNIT } from "../assets/solar/config.js";
 import { SUN_CFG } from "../assets/solar/bodies.js";
 import { dotPixels } from "../assets/solar/dot-math.js";
 import {
-  glareWeight, glareScale, glareQuadPx, sunVisibility,
-  GLARE_FULL_PX, GLARE_NONE_PX, GLARE_SCALE_MIN, GLARE_SCALE_MAX,
+  glareWeight, glareScale, glareFlux, glareQuadPx, sunVisibility,
+  GLARE_FULL_PX, GLARE_NONE_PX, GLARE_SCALE_MIN, GLARE_SCALE_MAX, GLARE_FLUX_MAX,
 } from "../assets/solar/sun-glare-math.js";
 
 const close = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
@@ -79,6 +79,26 @@ test("距离尺度的异常输入退回上限，不产生 NaN", () => {
     assert.ok(Number.isFinite(s));
     assert.equal(s, GLARE_SCALE_MAX);
   }
+});
+
+test("光通量：1 AU 为 1，按 1/d² 衰减并封顶", () => {
+  assert.ok(close(glareFlux(AU_UNIT), 1));
+  assert.ok(close(glareFlux(AU_UNIT * 30), 1 / 900));
+  assert.ok(close(glareFlux(AU_UNIT * 0.39), 1 / (0.39 * 0.39)));
+
+  let prev = Infinity;
+  for (const au of [0.05, 0.39, 1, 5.2, 30, 92, 119]) {
+    const f = glareFlux(AU_UNIT * au);
+    assert.ok(f <= prev + 1e-15, `${au} AU 处光通量回升`);
+    assert.ok(f > 0 && f <= GLARE_FLUX_MAX);
+    prev = f;
+  }
+  // 贴近太阳：封顶，不随距离无限增长
+  assert.equal(glareFlux(AU_UNIT * 0.01), GLARE_FLUX_MAX);
+  assert.equal(glareFlux(1e-9), GLARE_FLUX_MAX);
+  // 异常输入退回上限；极远处趋于 0 但仍为正
+  for (const v of [0, -1, NaN, Infinity]) assert.equal(glareFlux(v), GLARE_FLUX_MAX);
+  assert.ok(glareFlux(1e12) > 0 && glareFlux(1e12) < 1e-20);
 });
 
 test("面片半边长为正，随尺度与日面半径增大", () => {

@@ -1,7 +1,8 @@
 /* ============================================================
    太阳系 · Solar · 太阳远景眩光的屏幕计算（纯函数，无 three 依赖）
    - glareWeight：按日面在屏幕上的像素半径决定眩光开多大（近景必须为 0）
-   - glareScale：按距离给眩光一个缓慢收缩的尺度（1 AU 处为 1）
+   - glareScale：按距离给眩光一个缓慢收缩的尺度（1 AU 处为 1；里程碑外观）
+   - glareFlux：按距离给眩光一个 1/d² 的幅度（1 AU 处为 1；写实外观）
    - sunVisibility：日面被前景天体遮挡后还剩多少可见（解析球体，不做射线求交）
    ============================================================ */
 import { AU_UNIT } from "./config.js";
@@ -36,6 +37,18 @@ export function glareScale(distUnits) {
   if (!Number.isFinite(distUnits) || distUnits <= 0) return GLARE_SCALE_MAX;
   const s = Math.pow(AU_UNIT / distUnits, GLARE_SCALE_EXP);
   return Math.min(GLARE_SCALE_MAX, Math.max(GLARE_SCALE_MIN, s));
+}
+
+/* ---------- 光通量（写实外观用） ----------
+   固定曝光的线性传感器上，点源的像 = 光通量 × PSF。太阳的光通量按 1/d² 衰减，
+   PSF 的形状不随距离变；于是过曝区半径按 F^(1/2β) = d^(-1/β) 收缩（β=1.7 →
+   d^-0.59），外晕亮度直接按 1/d² 变暗。贴近太阳时光通量无上限，封顶在
+   GLARE_FLUX_MAX（对应的距离处眩光权重已经接近 0）。 */
+export const GLARE_FLUX_MAX = 400;
+
+export function glareFlux(distUnits) {
+  if (!Number.isFinite(distUnits) || distUnits <= 0) return GLARE_FLUX_MAX;
+  return Math.min(GLARE_FLUX_MAX, (AU_UNIT / distUnits) ** 2);
 }
 
 /* ---------- 面片尺寸 ----------
