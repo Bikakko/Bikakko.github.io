@@ -4,7 +4,8 @@ import { AU_UNIT } from "../assets/solar/config.js";
 import { SUN_CFG } from "../assets/solar/bodies.js";
 import { dotPixels } from "../assets/solar/dot-math.js";
 import {
-  glareWeight, glareScale, glareFlux, glareQuadPx, sunVisibility,
+  glareWeight, glareScale, glareFlux, glareSurfaceFlux, glareQuadPx,
+  circleOverlapArea, sunVisibility, projectOccluders, computeSolarExposure,
   GLARE_FULL_PX, GLARE_NONE_PX, GLARE_SCALE_MIN, GLARE_SCALE_MAX, GLARE_FLUX_MAX,
 } from "../assets/solar/sun-glare-math.js";
 
@@ -101,6 +102,13 @@ test("光通量：1 AU 为 1，按 1/d² 衰减并封顶", () => {
   assert.ok(glareFlux(1e12) > 0 && glareFlux(1e12) < 1e-20);
 });
 
+test("面亮度饱和因子：1 AU 为 1，贴近饱和至 2，异常输入安全归零", () => {
+  assert.ok(close(glareSurfaceFlux(1), 1));
+  assert.ok(glareSurfaceFlux(400) > 1.99 && glareSurfaceFlux(400) < 2);
+  assert.ok(close(glareSurfaceFlux(0.001), 0.002, 1e-5));
+  for (const v of [0, -1, NaN, Infinity]) assert.equal(glareSurfaceFlux(v), 0);
+});
+
 test("面片半边长为正，随尺度与日面半径增大", () => {
   const a = glareQuadPx(0.5, 0.2);
   const b = glareQuadPx(1, 0.2);
@@ -141,7 +149,8 @@ test("日面可分辨时：过渡带正好是日面直径，边缘相切时全�
   assert.ok(aS > 0.004);   // 1 AU 处日面角半径约 0.0047 rad，确实可分辨
   const at = (theta) => sunVisibility(CAM, SUN, SUN_R, [bodyAt(theta, d, r)]);
   assert.ok(close(at(aB + aS), 1));
-  assert.ok(close(at(aB), 0.5));
+  // 真实双圆相交：行星边缘向日面外凸，日心压在边缘时露出略超一半（> 0.5 且 < 0.52）
+  assert.ok(at(aB) > 0.5 && at(aB) < 0.52);
   assert.ok(close(at(aB - aS), 0));
   // 过渡带内单调
   let prev = -1;
@@ -152,18 +161,30 @@ test("日面可分辨时：过渡带正好是日面直径，边缘相切时全�
   }
 });
 
-test("点状日面：过渡带按 softRad 展开，日心压在天体边缘时恰好一半", () => {
+test("小天体凌日（aB < aS）：按真实面积扣减，不再误压暗超过一半", () => {
+  const d = 5;
+  const aS = Math.asin(SUN_R / AU_UNIT);
+  // 取半径为日面角半径 1/10 的小行星（面积仅占日面 1%）
+  const rSmall = d * Math.sin(aS * 0.1);
+  const visCenter = sunVisibility(CAM, SUN, SUN_R, [bodyAt(0, d, rSmall)]);
+  assert.ok(close(visCenter, 0.99, 1e-3), `凌日中央应剩 ~99% 光通量，实得 ${visCenter}`);
+  // 半径为日面一半的环食（面积占 25%，应剩 75%）
+  const rHalf = d * Math.sin(aS * 0.5);
+  const visAnnular = sunVisibility(CAM, SUN, SUN_R, [bodyAt(0, d, rHalf)]);
+  assert.ok(close(visAnnular, 0.75, 1e-3), `环食应剩 ~75%，实得 ${visAnnular}`);
+});
+
+test("点状日面：过渡带按 softRad 展开，日心压在天体边缘时约为一半", () => {
   const d = 5, r = 1;
   const aB = Math.asin(r / d);
   const soft = 0.01;
   const at = (theta) => sunVisibility(CAM, SUN, 1e-9, [bodyAt(theta, d, r)], soft);
-  assert.ok(close(at(aB), 0.5));
+  assert.ok(at(aB) > 0.5 && at(aB) < 0.52);
   assert.ok(close(at(aB + soft / 2), 1));
   assert.ok(close(at(aB - soft / 2), 0));
   // softRad 小于日面直径时不收紧过渡带
-  const aS = Math.asin(SUN_R / AU_UNIT);
   const wide = sunVisibility(CAM, SUN, SUN_R, [bodyAt(aB, d, r)], 1e-6);
-  assert.ok(close(wide, 0.5));
+  assert.ok(wide > 0.5 && wide < 0.52);
   // 不给 softRad 的点状日面是硬边
   assert.equal(sunVisibility(CAM, SUN, 1e-9, [bodyAt(aB + 1e-6, d, r)]), 1);
   assert.equal(sunVisibility(CAM, SUN, 1e-9, [bodyAt(aB - 1e-6, d, r)]), 0);
@@ -172,7 +193,8 @@ test("点状日面：过渡带按 softRad 展开，日心压在天体边缘时�
 test("多个遮挡体取乘积：任一个完全遮住即不可见", () => {
   const far = bodyAt(Math.PI / 3, 5, 1);          // 不挡
   const half = bodyAt(Math.asin(1 / 5), 5, 1);    // 日心正好在天体边缘
-  assert.ok(close(sunVisibility(CAM, SUN, 1e-9, [far, half], 0.01), 0.5));
+  const v = sunVisibility(CAM, SUN, 1e-9, [far, half], 0.01);
+  assert.ok(v > 0.5 && v < 0.52);
   const full = bodyAt(0, 5, 1);
   assert.equal(sunVisibility(CAM, SUN, SUN_R, [far, half, full]), 0);
 });
@@ -188,5 +210,75 @@ test("退化输入不产生 NaN：相机在日心、相机在天体内部", () =
     const aB = Math.asin(1 / 5);
     assert.equal(sunVisibility(CAM, SUN, 1e-9, [bodyAt(aB + 1e-6, 5, 1)], soft), 1);
     assert.equal(sunVisibility(CAM, SUN, 1e-9, [bodyAt(aB - 1e-6, 5, 1)], soft), 0);
+  }
+});
+
+test("屏幕遮挡体投影与露出采样：部分遮挡将质心推向露出月牙，钻石环无闪烁", () => {
+  const right = { x: 1, y: 0, z: 0 };
+  const up = { x: 0, y: 1, z: 0 };
+  const fwd = { x: 0, y: 0, z: -1 };
+  const focalPx = (1080 / 2) / Math.tan(48 * Math.PI / 360);
+  // 太阳之后的天体与远离范围的天体不进入列表
+  const occs = projectOccluders(
+    CAM, right, up, fwd, focalPx, SUN,
+    [
+      { pos: { x: 0, y: 0, z: -50 }, radius: 1 },
+      { pos: { x: 5, y: 0, z: CAM.z - 5 }, radius: 0.05 },
+      { pos: { x: -0.2, y: 0, z: CAM.z - 5 }, radius: 0.25 },
+    ],
+    200,
+  );
+  assert.equal(occs.length, 1);
+  assert.ok(occs[0].ox < 0 && occs[0].rPx > 40);
+
+  // 无遮挡：走快速路径，sampleCount = 0
+  const buf = new Float32Array(21 * 4);
+  const clear = computeSolarExposure(10, [], 1, buf, 21);
+  assert.equal(clear.occluded, false);
+  assert.equal(clear.sampleCount, 0);
+
+  // 刚进检测圈（距边缘 > edgeSoft，vis=1）：exposedOcc === fullOcc，绝不产生任何亮度跳升
+  const grazing = computeSolarExposure(10, [{ ox: -62.0, oy: 0, rPx: 50 }], 1, buf, 21);
+  assert.equal(grazing.occluded, true);
+  for (let i = 0; i < 20; i++) {
+    assert.ok(close(buf[i * 4 + 2], buf[i * 4 + 3], 1e-6), `slot ${i} 不应产生多余增益`);
+  }
+  assert.equal(buf[20 * 4 + 2], 0);
+
+  // 左侧大行星挡住大部分日面（仅右侧月牙露出）：质心应明显偏右（cx > 0）
+  const partial = computeSolarExposure(10, [{ ox: -45, oy: 0, rPx: 50 }], 0.2, buf, 21);
+  assert.equal(partial.occluded, true);
+  assert.ok(partial.cx > 4, `质心应推向右侧月牙，实得 cx=${partial.cx}`);
+  assert.equal(partial.sampleCount, 21);
+  // 每个固定槽位露出占有量不超过满圆占有量
+  for (let i = 0; i < 20; i++) {
+    assert.ok(buf[i * 4 + 2] <= buf[i * 4 + 3] + 1e-7);
+  }
+
+  // 极窄钻石环（vis = 0.01）：平滑过渡到解析亮缘，质心紧贴日面右缘（~9..10px）
+  const diamond = computeSolarExposure(10, [{ ox: -50, oy: 0, rPx: 59.6 }], 0.01, buf, 21);
+  assert.equal(diamond.occluded, true);
+  assert.ok(diamond.cx > 9 && diamond.cx <= 10.01);
+  assert.equal(diamond.sampleCount, 21);
+});
+
+test("遮挡连续性：行星从完全露出扫到全食过程无跳变抖动", () => {
+  const buf = new Float32Array(21 * 4);
+  const discPx = 10;
+  const rPx = 50;
+  let prevCx = null;
+  let prevSpread = null;
+  // ox 从 -60（边缘刚接触）扫到 -40.2（仅剩 0.2px 钻石环）
+  for (let ox = -60; ox <= -40.2; ox += 0.2) {
+    const t = Math.min(1, Math.max(0, (-ox + discPx - rPx) / (2 * discPx)));
+    const vis = t * t * (3 - 2 * t);
+    if (vis <= 0) continue;
+    const exp = computeSolarExposure(discPx, [{ ox, oy: 0, rPx }], vis, buf, 21);
+    if (prevCx !== null) {
+      assert.ok(Math.abs(exp.cx - prevCx) < 0.45, `ox=${ox.toFixed(1)} 处质心跳变: ${prevCx} -> ${exp.cx}`);
+      assert.ok(Math.abs(exp.sampleSpreadPx - prevSpread) < 0.45, `ox=${ox.toFixed(1)} 处核宽跳变`);
+    }
+    prevCx = exp.cx;
+    prevSpread = exp.sampleSpreadPx;
   }
 });

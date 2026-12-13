@@ -73,6 +73,7 @@ export function makePlanetMaterial(cfg) {
   // （uColorA/B/C 走 THREE.Color 会被转进线性工作空间，那是程序化分支的约定。）
   const deck = cfg.cloudDeck;
   const ring = cfg.ring;
+  const atmo = cfg.atmo;
   const srgb = (hex) => new THREE.Vector3(
     ((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
 
@@ -107,6 +108,11 @@ export function makePlanetMaterial(cfg) {
       uSunDirObj: { value: new THREE.Vector3(0, 1, 0) },
       // 几何球半径（物体空间）：扁球体取赤道半径，与 space.js 建几何的口径一致
       uBodyR:     { value: cfg.shape ? kmToUnit(cfg.shape.equatorialKm) : cfg.radius },
+      // 背光大气边缘散射（凌日 / 日食 / 高相位角）
+      uAtmoCol:   { value: atmo ? srgb(atmo.color) : new THREE.Vector3(0, 0, 0) },
+      uAtmoWarm:  { value: atmo && atmo.warmColor ? srgb(atmo.warmColor) : (atmo ? srgb(atmo.color) : new THREE.Vector3(0, 0, 0)) },
+      uAtmoRim:   { value: atmo ? atmo.rim : 0 },
+      uAtmoPower: { value: atmo ? atmo.power : 5.0 },
     },
     vertexShader: /* glsl */ `
       uniform vec3 uNScale;
@@ -157,6 +163,10 @@ export function makePlanetMaterial(cfg) {
       uniform float uRingOuter;
       uniform float uBodyR;
       uniform vec3 uSunDirObj;
+      uniform vec3 uAtmoCol;
+      uniform vec3 uAtmoWarm;
+      uniform float uAtmoRim;
+      uniform float uAtmoPower;
 
       varying vec2 vUv;
       varying vec3 vPos;
@@ -277,7 +287,21 @@ export function makePlanetMaterial(cfg) {
         float fres = pow(1.0 - max(dot(Nv, V), 0.0), 3.0);
         vec3 rim = vec3(0.45, 0.62, 1.0) * fres * 0.32 * lightAmt;
 
-        vec3 finalCol = col * lightAmt * lightGain + ambient + rim;
+        // 背光大气边缘散射（凌日 / 日食 / 大相位角新月）：阳光掠过行星大气发生前向散射
+        vec3 backlitRim = vec3(0.0);
+        if (uAtmoRim > 0.0) {
+          vec3 Lv = normalize(mat3(viewMatrix) * L);
+          float backAlign = smoothstep(0.15, 0.94, dot(V, -Lv));
+          if (backAlign > 0.0) {
+            float ndlRaw = dot(normalize(vNormalW), L);
+            float grazing = smoothstep(-0.26, 0.12, ndlRaw) * (1.0 - smoothstep(0.18, 0.72, ndlRaw));
+            float atmoFres = pow(1.0 - max(dot(Nv, V), 0.0), uAtmoPower);
+            vec3 atmoCol = mix(uAtmoWarm, uAtmoCol, smoothstep(-0.16, 0.10, ndlRaw));
+            backlitRim = atmoCol * (uAtmoRim * backAlign * grazing * atmoFres);
+          }
+        }
+
+        vec3 finalCol = col * lightAmt * lightGain + ambient + rim + backlitRim;
 
         gl_FragColor = vec4(finalCol, 1.0);
         ${LOGDEPTH_FRAG}

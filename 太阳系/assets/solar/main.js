@@ -145,14 +145,19 @@ function animate() {
   // 环的光度学/阴影几何量必须在相机就位之后换算（要用本帧相机位置）
   for (const p of planets) updateRingShading(p, camera);
 
-  // 太阳远景眩光：日面像素半径、距离尺度与遮挡可见度都要用本帧相机
-  if (moonMesh) moonMesh.getWorldPosition(tmpV);
+  // 太阳远景眩光：日面像素半径、距离尺度与遮挡可见度都要用本帧相机；
+  // 先刷新月球父级矩阵，防止月球位置滞后一帧导致遮挡闪烁
+  if (moonMesh) {
+    if (moonMesh.parent) moonMesh.parent.updateMatrixWorld();
+    moonMesh.getWorldPosition(tmpV);
+  }
   const glare = updateSunGlare(
     sunGlare, camera, innerWidth, innerHeight, ORIGIN, SUN_CFG.radius, occluders,
-    renderer.getPixelRatio());
+    renderer.getPixelRatio(), t);
 
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;
+  sunUniforms.uGlareWeight.value = glare.weight;
   // 较差自转按模拟时间（天）推进，与刚体自转同一时间基准。绝对时间不进 shader：
   // 换成两路被限制在 ±T/2 内的漂移时间，图案按寿命翻新，剪切与 f32 量化都不累积。
   const drift = driftPhases(simTime, driftCycleDays(hud.getRate()));

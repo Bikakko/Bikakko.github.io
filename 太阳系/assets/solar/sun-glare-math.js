@@ -2,8 +2,9 @@
    太阳系 · Solar · 太阳远景眩光的屏幕计算（纯函数，无 three 依赖）
    - glareWeight：按日面在屏幕上的像素半径决定眩光开多大（近景必须为 0）
    - glareScale：按距离给眩光一个缓慢收缩的尺度（1 AU 处为 1；里程碑外观）
-   - glareFlux：按距离给眩光一个 1/d² 的幅度（1 AU 处为 1；写实外观）
-   - sunVisibility：日面被前景天体遮挡后还剩多少可见（解析球体，不做射线求交）
+   - glareFlux / glareSurfaceFlux：1 AU 处为 1 的光通量 / 面亮度（写实外观）
+   - circleOverlapArea / sunVisibility：精确双圆相交面积遮挡（兼容掩食与凌日）
+   - projectOccluders / computeSolarExposure：把遮挡体投影到屏幕并采样露出日面
    ============================================================ */
 import { AU_UNIT } from "./config.js";
 
@@ -39,11 +40,12 @@ export function glareScale(distUnits) {
   return Math.min(GLARE_SCALE_MAX, Math.max(GLARE_SCALE_MIN, s));
 }
 
-/* ---------- 光通量（写实外观用） ----------
-   固定曝光的线性传感器上，点源的像 = 光通量 × PSF。太阳的光通量按 1/d² 衰减，
-   PSF 的形状不随距离变；于是过曝区半径按 F^(1/2β) = d^(-1/β) 收缩（β=1.7 →
-   d^-0.59），外晕亮度直接按 1/d² 变暗。贴近太阳时光通量无上限，封顶在
-   GLARE_FLUX_MAX（对应的距离处眩光权重已经接近 0）。 */
+/* ---------- 光通量与面亮度（写实外观用） ----------
+   太阳总辐照度按 1/d² 衰减（1 AU 处为 1）；贴近太阳时无上限，封顶在
+   GLARE_FLUX_MAX（对应的距离处眩光权重已经接近 0）。
+   而对于「可分辨的日面边缘溢光」，物理上是光球恒定面亮度 × 孔径卷积，
+   日面较大时边缘亮度不应随 1/d² 无限暴涨，故面亮度因子在 1 AU 处为 1、
+   贴近时平滑饱和到 2（2 * F / (1 + F)），远离时退化为 ~2F。 */
 export const GLARE_FLUX_MAX = 400;
 
 export function glareFlux(distUnits) {
@@ -51,30 +53,50 @@ export function glareFlux(distUnits) {
   return Math.min(GLARE_FLUX_MAX, (AU_UNIT / distUnits) ** 2);
 }
 
+export function glareSurfaceFlux(flux) {
+  if (!Number.isFinite(flux) || flux <= 0) return 0;
+  return (2 * flux) / (1 + flux);
+}
+
 /* ---------- 面片尺寸 ----------
    半边长（CSS 像素）：外晕按尺度画，日面可分辨时再按日面半径放大，
    让晕圈始终罩得住日面。 */
-export const GLARE_QUAD_PX = 200;
+export const GLARE_QUAD_PX = 250;
 export const GLARE_QUAD_DISC = 3;
 
 export function glareQuadPx(scale, discPx) {
   return GLARE_QUAD_PX * scale + GLARE_QUAD_DISC * discPx;
 }
 
+/* ---------- 双圆相交面积与精确日面可见度 ----------
+   解决旧线性过渡在「小行星凌日（aB < aS）」时把整个太阳误压暗 >50% 的问题，
+   同时完整覆盖掩食（aB ≥ aS）与次像素柔和边缘（softRad）。 */
+export function circleOverlapArea(r1, r2, d) {
+  if (!(r1 > 0) || !(r2 > 0) || !(d >= 0)) return 0;
+  if (d >= r1 + r2) return 0;
+  if (d <= Math.abs(r1 - r2)) {
+    const rMin = Math.min(r1, r2);
+    return Math.PI * rMin * rMin;
+  }
+  const clamp = (x) => Math.min(1, Math.max(-1, x));
+  const a1 = Math.acos(clamp((d * d + r1 * r1 - r2 * r2) / (2 * d * r1)));
+  const a2 = Math.acos(clamp((d * d + r2 * r2 - r1 * r1) / (2 * d * r2)));
+  const term = Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+  return r1 * r1 * a1 + r2 * r2 * a2 - 0.5 * Math.sqrt(term);
+}
+
 /* ---------- 遮挡 ----------
    bodies：[{ pos: {x,y,z}, radius }]，世界坐标。
-   对每个在太阳之前的天体，取「日心方向」与「天体心方向」的角距 sep、
-   天体角半径 aB、日面角半径 aS：
-     sep ≥ aB + aS → 完全可见；sep ≤ aB − aS → 完全被掩；中间按日面直径线性过渡。
-   softRad 是过渡带角宽的下限：日面远到不足几个像素时（2·aS 极小），
-   仍按 softRad 淡出，避免太阳一滑到天体边缘后面眩光就在一帧内消失。 */
+   对每个在太阳之前的天体，按「日面角半径 aS」与「天体角半径 aB」求双圆相交面积：
+   - 凌日（aB < aS）：精确按覆盖面积扣减（1% 面积的小行星只减 1% 光通量，不再减半）
+   - 掩食（aB ≥ aS）：日面较小时取 softRad 展开过渡带并钳至不超过 aB，
+     保证正前方全食时一定归零、边缘相切时平滑淡出。 */
 export function sunVisibility(cam, sun, sunRadius, bodies, softRad = 0) {
   const sx = sun.x - cam.x, sy = sun.y - cam.y, sz = sun.z - cam.z;
   const ds = Math.hypot(sx, sy, sz);
   if (!(ds > 0)) return 0;                       // 相机在日心
   const aS = Math.asin(Math.min(1, sunRadius / ds));
-  // softRad 非有限或为负时按 0 处理，绝不让 NaN 顺着 uniform 进着色器
-  const width = Math.max(2 * aS, Number.isFinite(softRad) && softRad > 0 ? softRad : 0);
+  const soft = Number.isFinite(softRad) && softRad > 0 ? softRad : 0;
   let vis = 1;
   for (const b of bodies) {
     const bx = b.pos.x - cam.x, by = b.pos.y - cam.y, bz = b.pos.z - cam.z;
@@ -87,12 +109,182 @@ export function sunVisibility(cam, sun, sunRadius, bodies, softRad = 0) {
     const cz = sx * by - sy * bx;
     const sep = Math.atan2(Math.hypot(cx, cy, cz), sx * bx + sy * by + sz * bz);
     const aB = Math.asin(Math.min(1, b.radius / db));
-    if (width <= 0) {
+    const rS = aB >= aS ? Math.min(aB, Math.max(aS, soft * 0.5)) : aS;
+    if (rS <= 0) {
       if (sep <= aB) return 0;
       continue;
     }
-    const t = Math.min(1, Math.max(0, 0.5 + (sep - aB) / width));
-    vis *= t * t * (3 - 2 * t);
+    const occ = circleOverlapArea(rS, aB, sep) / (Math.PI * rS * rS);
+    vis *= Math.max(0, Math.min(1, 1 - occ));
   }
   return vis;
+}
+
+/* ---------- 遮挡体投影到日面像素平面 ----------
+   输入相机正交基（right, up, forward，均为单位向量）与焦距像素 focalPx = (viewH/2)/tan(fov/2)。
+   返回太阳之前且落入 maxDistPx 范围内的天体：[{ ox, oy, rPx, dist }]，
+   坐标与 sun-glare 片元里的 vPx 一致（以日心为原点、+x 右、+y 上，CSS 像素）。 */
+export function projectOccluders(camPos, right, up, forward, focalPx, sunPos, bodies, maxDistPx) {
+  if (!(focalPx > 0)) return [];
+  const sx = sunPos.x - camPos.x, sy = sunPos.y - camPos.y, sz = sunPos.z - camPos.z;
+  const ds = Math.hypot(sx, sy, sz);
+  if (!(ds > 0)) return [];
+  const sFwd = sx * forward.x + sy * forward.y + sz * forward.z;
+  if (!(sFwd > 0)) return [];
+  const sX = ((sx * right.x + sy * right.y + sz * right.z) / sFwd) * focalPx;
+  const sY = ((sx * up.x + sy * up.y + sz * up.z) / sFwd) * focalPx;
+
+  const out = [];
+  for (const b of bodies) {
+    const bx = b.pos.x - camPos.x, by = b.pos.y - camPos.y, bz = b.pos.z - camPos.z;
+    const db = Math.hypot(bx, by, bz);
+    if (!(db > 0) || db >= ds) continue;
+    if (db <= b.radius) {
+      out.push({ ox: 0, oy: 0, rPx: 1e6, dist: db });
+      continue;
+    }
+    const bFwd = bx * forward.x + by * forward.y + bz * forward.z;
+    if (!(bFwd > 0)) continue;
+    const bX = ((bx * right.x + by * right.y + bz * right.z) / bFwd) * focalPx;
+    const bY = ((bx * up.x + by * up.y + bz * up.z) / bFwd) * focalPx;
+    const ox = bX - sX;
+    const oy = bY - sY;
+    const rPx = (b.radius / Math.sqrt(db * db - b.radius * b.radius)) * focalPx;
+    if (Math.hypot(ox, oy) - rPx <= maxDistPx) {
+      out.push({ ox, oy, rPx, dist: db });
+    }
+  }
+  out.sort((a, b) => a.dist - b.dist);
+  return out;
+}
+
+/* ---------- 太阳露出区域的连续平滑采样与钻石环质心 ----------
+   使用固定的 20 点 Vogel 圆盘 + 1 个解析钻石环补点（共 21 槽位）：
+   - 采样点位置始终固定，通过 smoothstep 边缘软窗平滑淡出被遮挡的点，彻底消除
+     离散采样增减造成的遮挡过程抖动；
+   - 当露出比例较小时平滑过渡到主遮挡体对侧的解析钻石环位置，保证总权重恒等于 vis。 */
+const FIB_COUNT = 20;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const DISC_20 = Array.from({ length: FIB_COUNT }, (_, i) => {
+  const r = Math.sqrt((i + 0.5) / FIB_COUNT);
+  const a = i * GOLDEN_ANGLE;
+  return { x: r * Math.cos(a), y: r * Math.sin(a) };
+});
+
+const smoothstep01 = (t) => {
+  const c = Math.min(1, Math.max(0, t));
+  return c * c * (3 - 2 * c);
+};
+
+export function computeSolarExposure(discPx, occList, vis, outSamples, maxSamples = 21) {
+  const result = { occluded: false, vis, cx: 0, cy: 0, sampleCount: 0, sampleSpreadPx: 0 };
+  if (!(vis > 0)) {
+    result.occluded = occList.length > 0;
+    return result;
+  }
+
+  // 找出碰触到日面（含平滑过渡带）的遮挡体
+  const touchMargin = Math.max(1.5, discPx * 0.25);
+  const active = [];
+  for (const o of occList) {
+    if (Math.hypot(o.ox, o.oy) < o.rPx + discPx + touchMargin) {
+      active.push(o);
+    }
+  }
+  if (active.length === 0) return result;
+  result.occluded = true;
+
+  // 日面已是次像素点源：直接落在单点，随主遮挡体推开到露出方向
+  if (discPx < 0.75) {
+    const dom = active[0];
+    const d = Math.hypot(dom.ox, dom.oy);
+    const nx = d > 1e-6 ? -dom.ox / d : 0;
+    const ny = d > 1e-6 ? -dom.oy / d : 0;
+    const cx = nx * discPx * 0.5;
+    const cy = ny * discPx * 0.5;
+    result.cx = cx;
+    result.cy = cy;
+    result.sampleCount = 1;
+    result.sampleSpreadPx = 0;
+    result.diaMix = 1 - smoothstep01(vis / 0.25);
+    if (outSamples) {
+      outSamples[0] = cx; outSamples[1] = cy; outSamples[2] = vis; outSamples[3] = 1;
+    }
+    return result;
+  }
+
+  // 20 个固定采样点：用 smoothstep 按距遮挡体边缘距离平滑加权，不增删点、不跳变
+  const baseSpread = Math.sqrt((Math.PI * discPx * discPx) / FIB_COUNT);
+  const edgeSoft = Math.max(0.75, baseSpread * 0.45);
+  const weights = new Float64Array(FIB_COUNT);
+  let sumW = 0;
+  let wx = 0;
+  let wy = 0;
+  for (let i = 0; i < FIB_COUNT; i++) {
+    const px = DISC_20[i].x * discPx;
+    const py = DISC_20[i].y * discPx;
+    let wk = 1;
+    for (let j = 0; j < active.length; j++) {
+      const o = active[j];
+      const dEdge = Math.hypot(px - o.ox, py - o.oy) - o.rPx;
+      wk *= smoothstep01((dEdge + edgeSoft) / (2 * edgeSoft));
+    }
+    weights[i] = wk;
+    sumW += wk;
+    wx += wk * px;
+    wy += wk * py;
+  }
+
+  const rawCx = sumW > 1e-6 ? wx / sumW : 0;
+  const rawCy = sumW > 1e-6 ? wy / sumW : 0;
+
+  // 解析钻石环位置（主遮挡体对侧露出日缘的中点），在 sumW 较小时平滑接管
+  const dom = active[0];
+  const d = Math.hypot(dom.ox, dom.oy);
+  const nx = d > 1e-6 ? -dom.ox / d : 1;
+  const ny = d > 1e-6 ? -dom.oy / d : 0;
+  const tMin = Math.max(-discPx, Math.min(discPx, dom.rPx - d));
+  const rMid = 0.5 * (tMin + discPx);
+  const anaCx = nx * rMid;
+  const anaCy = ny * rMid;
+
+  const diaMix = sumW > 1e-6 ? (1 - smoothstep01(sumW / 5.0)) : 1;
+  const nFixed = Math.min(FIB_COUNT, maxSamples - (maxSamples > FIB_COUNT ? 1 : 0));
+
+  result.cx = rawCx * (1 - diaMix) + anaCx * diaMix;
+  result.cy = rawCy * (1 - diaMix) + anaCy * diaMix;
+  result.sampleSpreadPx = baseSpread * (1 - diaMix) + Math.max(0.5, (discPx - tMin) * 0.5) * diaMix;
+  result.diaMix = diaMix;
+
+  // 输出 4 分量 (x, y, exposedOcc, fullOcc)：
+  // 当 vis==1（刚进入检测圈尚未遮挡）时，所有固定点 exposedOcc === fullOcc === 1/FIB_COUNT，
+  // 从而着色器里的局部遮挡比 localVis 严格恒等于 1.0，绝不会出现亮度瞬间跳升！
+  if (maxSamples > FIB_COUNT) {
+    result.sampleCount = FIB_COUNT + 1;
+    if (outSamples) {
+      const invN = 1 / FIB_COUNT;
+      for (let i = 0; i < FIB_COUNT; i++) {
+        outSamples[i * 4] = DISC_20[i].x * discPx;
+        outSamples[i * 4 + 1] = DISC_20[i].y * discPx;
+        outSamples[i * 4 + 2] = (1 - diaMix) * weights[i] * invN;
+        outSamples[i * 4 + 3] = invN;
+      }
+      outSamples[FIB_COUNT * 4] = anaCx;
+      outSamples[FIB_COUNT * 4 + 1] = anaCy;
+      outSamples[FIB_COUNT * 4 + 2] = diaMix * 0.35;
+      outSamples[FIB_COUNT * 4 + 3] = 0;
+    }
+  } else {
+    result.sampleCount = nFixed;
+    if (outSamples) {
+      const invN = 1 / nFixed;
+      for (let i = 0; i < nFixed; i++) {
+        outSamples[i * 4] = DISC_20[i].x * discPx;
+        outSamples[i * 4 + 1] = DISC_20[i].y * discPx;
+        outSamples[i * 4 + 2] = weights[i] * invN;
+        outSamples[i * 4 + 3] = invN;
+      }
+    }
+  }
+  return result;
 }

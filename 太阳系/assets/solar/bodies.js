@@ -187,6 +187,7 @@ const VENUS = defineBody({
   // color 按显示空间给（与原样采样的位图同空间混合）；drift 为云顶相对地表的
   // 超自转漂移角速度（rad/s，实时而非模拟时间，与地球云层同一时间基准）
   cloudDeck: { color: 0xe9dcc0, opacity: 0.62, freq: 2.6, bandAmp: 0.34, drift: 0.012 },
+  atmo: { color: 0xffe4b8, rim: 0.72, power: 5.5 },
 });
 
 /* ============================================================
@@ -324,6 +325,7 @@ const EARTH = defineBody({
   earthLike: true,
   // Blue Marble Next Generation（NASA PD，无云合成）；云层由 shader 动态叠加
   mapUrl: "assets/textures/earth_2k.jpg",
+  atmo: { color: 0x6ca8ff, warmColor: 0xff8c48, rim: 0.68, power: 7.0 },
 
   satellites: [MOON],
 });
@@ -392,6 +394,7 @@ const MARS = defineBody({
   noiseFreq: 6.0, bandAmp: 0.0,
   // MGS MOLA 彩色晕渲全球 mosaic（USGS PD）：锈色地表、暗色标记与极冠
   mapUrl: "assets/textures/mars_2k.jpg",
+  atmo: { color: 0xe8a882, rim: 0.25, power: 8.0 },
 });
 
 /* ============================================================
@@ -426,6 +429,7 @@ const JUPITER = defineBody({
   mapUrl: "assets/textures/jupiter_2k.jpg",
   colorA: 0xd8b98c, colorB: 0x8a6844, colorC: 0xf0e2c8,
   noiseFreq: 2.6, bandAmp: 1.0,
+  atmo: { color: 0xd8c8a8, rim: 0.28, power: 8.5 },
 });
 
 /* ============================================================
@@ -483,6 +487,7 @@ const SATURN = defineBody({
     enckeHalfWidth: 0.0025,
     gap(t) { return ringGap(t, this); },
   },
+  atmo: { color: 0xe6d8b0, rim: 0.32, power: 8.5 },
 });
 
 // 参考缝隙模型：t 为归一化半径（0 = 内缘，1 = 外缘）。
@@ -548,6 +553,7 @@ const URANUS = defineBody({
   // 兜底噪声放到大尺度（1.2）并提高纬向带权重（0.6）：无特征行星的可见结构是纬向带，
   // 不是云斑；原 3.2 / 0.25 会让 81% 权重落在 fbm 上，渲染出云状斑块。
   noiseFreq: 1.2, bandAmp: 0.6,
+  atmo: { color: 0x9ce0e8, rim: 0.26, power: 9.0 },
 });
 
 /* ============================================================
@@ -612,6 +618,7 @@ const NEPTUNE = defineBody({
   //   （贴图盘心恰好落在亮带上，不是典型位置，故优先对齐整盘而非盘心）
   colorA: 0x8896AD, colorB: 0x7B899F, colorC: 0x8B99B1,
   noiseFreq: 1.4, bandAmp: 0.6,
+  atmo: { color: 0x70a8ff, rim: 0.28, power: 9.0 },
 });
 
 export const SUN_CFG = SUN;

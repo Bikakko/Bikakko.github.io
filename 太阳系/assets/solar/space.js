@@ -137,6 +137,7 @@ function buildSun(sunUniforms, sunGroup) {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uProx;   // 0 = 远观, 1 = 贴近（由主循环按相机距离写入）
+      uniform float uGlareWeight; // 0 = 近景星历太阳, 1 = 远景致盲恒星
       uniform vec4 uDrift;   // xy = 两路漂移时间（天），zw = 交叉淡化权重（和恒为 1）
       varying vec3 vPos;
       varying vec3 vView;
@@ -210,6 +211,12 @@ function buildSun(sunUniforms, sunGroup) {
         float limb = ${LIMB_DARKENING.a0} + ${LIMB_DARKENING.a1} * mu + ${LIMB_DARKENING.a2} * mu * mu;
         outc *= limb;
 
+        // 远景眩光渐强时，日面本体平滑从滤光片橙黄过渡为 5772 K 白光光球；
+        // 近景（uGlareWeight == 0）完全不走此分支，像素级保持原貌
+        if (uGlareWeight > 0.0) {
+          outc = mix(outc, vec3(1.0, 0.97, 0.92), smoothstep(0.0, 0.55, uGlareWeight));
+        }
+
         gl_FragColor = vec4(outc, 1.0);
         ${LOGDEPTH_FRAG}
       }
@@ -233,6 +240,7 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uOpacity: { value: opacity },
       uTime: sunUniforms.uTime,
       uProx: sunUniforms.uProx,
+      uGlareWeight: sunUniforms.uGlareWeight,
     },
     transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.AdditiveBlending,
@@ -254,16 +262,24 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uniform float uOpacity;
       uniform float uTime;
       uniform float uProx;
+      uniform float uGlareWeight;
       varying vec2 vUv;
       ${LOGDEPTH_PARS_FRAG}
       void main() {
-        float d = length(vUv - 0.5) * 2.0;
+        vec2 p = vUv - 0.5;
+        float d = length(p) * 2.0;
         // 内实外虚
         float a = pow(max(0.0, 1.0 - d), 2.6);
         a *= 0.82 + 0.18 * sin(uTime * 0.7);
         // 贴近时收弱光晕，避免近距离观测被加性光雾糊满屏（保留少许热雾）
         a *= mix(1.0, 0.25, uProx);
-        gl_FragColor = vec4(uColor, a * uOpacity);
+        vec3 cCol = uColor;
+        if (uGlareWeight > 0.0) {
+          // 远景与遮挡时褪去滤光片橙色并保持克制低亮度，防止全食附近突然跳出割裂日晕
+          cCol = mix(uColor, vec3(0.92, 0.96, 1.0), smoothstep(0.0, 0.5, uGlareWeight));
+          a *= mix(1.0, 0.10, uGlareWeight);
+        }
+        gl_FragColor = vec4(cCol, a * uOpacity);
         ${LOGDEPTH_FRAG}
       }
     `,
@@ -400,6 +416,7 @@ export function createSpace(scene, renderer) {
   const sunUniforms = {
     uTime: { value: 0 }, uProx: { value: 0 },
     uDrift: { value: new THREE.Vector4(0, 0, 1, 0) },
+    uGlareWeight: { value: 0 },
   };
   const sunGroup = new THREE.Group();
   const sunMesh = buildSun(sunUniforms, sunGroup);
