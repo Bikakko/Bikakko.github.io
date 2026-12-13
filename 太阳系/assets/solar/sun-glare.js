@@ -7,8 +7,8 @@
    两套外观，按 ?glare= 切换（缺省 real）：
    - real（写实）：镜头 PSF 的形状固定，幅度按太阳光通量 (1 AU/d)² 缩放
      （固定曝光的线性传感器：像 = 通量 × PSF）。于是过曝区半径按 d^(-1/β)
-     收缩、外晕亮度按 1/d² 变暗；太阳是 5772 K 的白色，眩光偏暖白；没有
-     星芒（衍射星芒是望远镜支架 / 光圈叶片的产物，裸眼没有）。
+     收缩、外晕亮度按 1/d² 变暗；太阳是 5772 K 的白色，眩光偏暖白；星芒是
+     4 条长的（略短）+ 若干条角度不规则的短的，幅度同样按光通量缩放。
    - milestone：git 标签 v3.1-sun-glare 的外观。尺寸按 d^(-0.15) 缓慢收缩、
      幅度不变，金色外晕 + 八芒星。行星着色器不随日心距变暗，等价于相机按
      当地光照自动曝光——自动曝光下眩光的角半径本来就基本不随距离变。
@@ -47,7 +47,12 @@ const LOOKS = {
     glow: { gain: 3.2, radiusPx: 13.5, disc: 0, minPx: 0, beta: 1.7 },
     halo: { gain: 0.30, radiusPx: 68.5, disc: 0, beta: 1.6 },
     veil: { gain: 0.06, radiusPx: 140, beta: 1.3 },
-    spike: { gain: 0, gain2: 0, lengthPx: 36, length2Px: 16, widthPx: 1.2, minPx: 0.75 },
+    // 星芒：水平 / 竖直 4 条长的（比里程碑略短）+ 8 条短的，角度 / 长度 / 亮度
+    // 各自随机（固定种子），不再是对称的八瓣
+    spike: {
+      gain: 1.0, gain2: 0, lengthPx: 30, length2Px: 16, widthPx: 1.2, minPx: 0.75,
+      shorts: { count: 8, gain: 0.4, lengthPx: 16, jitter: 0.3, seed: 20261213 },
+    },
     // 5772 K 黑体在 sRGB 下接近白色、略偏暖
     warm: [1.0, 0.96, 0.90],
     amber: [1.0, 0.96, 0.90],
@@ -73,6 +78,24 @@ export function glareLookName() {
 
 const f = (n) => Number(n).toFixed(4);
 const v3 = (c) => `vec3(${c.map(f).join(", ")})`;
+
+/* 短星芒：count 条，角度在等分点上各自随机偏移，长度与亮度各自随机浮动。
+   固定种子：同一页面每次刷新、同一 ?static=1 截图完全一致。 */
+function shortSpikes(cfg) {
+  const out = [];
+  let s = cfg.seed >>> 0;
+  const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  for (let i = 0; i < cfg.count; i++) {
+    const deg = (i + 0.5 + (rnd() * 2 - 1) * cfg.jitter) * (360 / cfg.count);
+    out.push({
+      cos: Math.cos(deg * Math.PI / 180),
+      sin: Math.sin(deg * Math.PI / 180),
+      length: cfg.lengthPx * (0.75 + 0.5 * rnd()),
+      gain: cfg.gain * (0.7 + 0.6 * rnd()),
+    });
+  }
+  return out;
+}
 
 // 太阳被掩时过渡带的最小角宽：约 3 个屏幕像素对应的张角
 const SOFT_PX = 3;
@@ -101,7 +124,11 @@ const VERT = /* glsl */ `
 `;
 
 // 片元着色器按外观生成：参数烘焙成常量，星芒在增益为 0 时整段不编译
-const buildFrag = (L) => /* glsl */ `
+const buildFrag = (L) => {
+  const S = L.spike;
+  const shorts = S.shorts ? shortSpikes(S.shorts) : [];
+  const hasSpikes = S.gain > 0 || S.gain2 > 0 || shorts.length > 0;
+  return /* glsl */ `
   uniform float uDiscPx;    // 日面半径（CSS 像素）
   uniform float uWeight;    // 远近权重 × 遮挡可见度
   uniform float uScale;     // 距离尺度（里程碑外观用；写实外观恒为 1）
@@ -119,7 +146,7 @@ const buildFrag = (L) => /* glsl */ `
   float hash12(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
   }
-  ${L.spike.gain > 0 || L.spike.gain2 > 0 ? /* glsl */ `
+  ${hasSpikes ? /* glsl */ `
   // 衍射星芒：沿长度按洛伦兹衰减；横截面是根部粗、尖端细的高斯线
   float spike(vec2 p, float L, float w, float wMin) {
     vec2 q = abs(p);
@@ -128,6 +155,14 @@ const buildFrag = (L) => /* glsl */ `
     float wV = max(w / (1.0 + b), wMin);
     return max(exp(-q.y * q.y / (wH * wH)) / (1.0 + a * a),
                exp(-q.x * q.x / (wV * wV)) / (1.0 + b * b));
+  }` : ""}
+  ${shorts.length ? /* glsl */ `
+  // 单条星芒：沿 p 的 x 轴
+  float spike1(vec2 p, float L, float w, float wMin) {
+    vec2 q = abs(p);
+    float a = q.x / L;
+    float wH = max(w / (1.0 + a), wMin);
+    return exp(-q.y * q.y / (wH * wH)) / (1.0 + a * a);
   }` : ""}
 
   void main() {
@@ -141,23 +176,27 @@ const buildFrag = (L) => /* glsl */ `
 
     vec3 col;
     if (uLayer < 0.5) {
-      // 亮核：日面本身的几何像，会被前景天体挡住
-      col = vec3(1.0) * core;
+      // 亮核：日面本身的几何像 + PSF 核心（写实外观的过曝区），会被前景天体挡住。
+      // PSF 核心必须放在这一层：它才是「过曝的日面」，行星挡在前面就该被裁掉；
+      // 放进不测深度的眩光翼里，行星遮挡时就只剩「圆球变小」，看不出遮挡
+      col = vec3(1.0) * (core + uAmp * ${f(L.psf.gain)} * moffat(r, ${f(L.psf.radiusPx)}, ${f(L.psf.beta)}));
     } else {
-      // 眩光翼：PSF 核心 + 内晕（偏暖白）+ 外晕 / 眩光幕
+      // 眩光翼：内晕（偏暖白）+ 外晕 / 眩光幕
       float a1 = max(${f(L.glow.radiusPx)} * uScale + ${f(L.glow.disc)} * uDiscPx, ${f(L.glow.minPx)});
-      float g = uAmp * (${f(L.psf.gain)} * moffat(r, ${f(L.psf.radiusPx)}, ${f(L.psf.beta)})
-        + ${f(L.glow.gain)} * moffat(r, a1, ${f(L.glow.beta)}));
+      float g = uAmp * (${f(L.glow.gain)} * moffat(r, a1, ${f(L.glow.beta)}));
       float h = uAmp * (${f(L.halo.gain)} * moffat(r, ${f(L.halo.radiusPx)} * uScale + ${f(L.halo.disc)} * uDiscPx, ${f(L.halo.beta)})
         + ${f(L.veil.gain)} * moffat(r, ${f(L.veil.radiusPx)} * uScale, ${f(L.veil.beta)}));
       col = ${v3(L.warm)} * g + ${v3(L.amber)} * h;
-      ${L.spike.gain > 0 || L.spike.gain2 > 0 ? /* glsl */ `
-      // 星芒：水平/竖直的主星芒 + 45° 方向的次级星芒（幅度不随 uAmp 变）
-      float wMin = ${f(L.spike.minPx)} / uPx;
-      float s1 = spike(vPx, ${f(L.spike.lengthPx)} * uScale + uDiscPx, ${f(L.spike.widthPx)} * uScale, wMin);
-      vec2 diag = vec2(vPx.x + vPx.y, vPx.x - vPx.y) * 0.70710678;
-      float s2 = spike(diag, ${f(L.spike.length2Px)} * uScale + uDiscPx, ${f(L.spike.widthPx)} * uScale, wMin);
-      col += ${v3(L.warm)} * (${f(L.spike.gain)} * s1 + ${f(L.spike.gain2)} * s2);` : ""}
+      ${hasSpikes ? /* glsl */ `
+      // 星芒：水平 / 竖直的长星芒（+ 里程碑外观的 45° 次级星芒），幅度随 uAmp 缩放
+      float wMin = ${f(S.minPx)} / uPx;
+      float sp = ${f(S.gain)} * spike(vPx, ${f(S.lengthPx)} * uScale + uDiscPx, ${f(S.widthPx)} * uScale, wMin)
+        + ${f(S.gain2)} * spike(vec2(vPx.x + vPx.y, vPx.x - vPx.y) * 0.70710678, ${f(S.length2Px)} * uScale + uDiscPx, ${f(S.widthPx)} * uScale, wMin);
+      col += ${v3(L.warm)} * (uAmp * sp);` : ""}
+      ${shorts.length ? /* glsl */ `
+      // 短星芒：${S.shorts.count} 条，角度 / 长度 / 亮度各自随机（固定种子）
+      col += ${v3(L.warm)} * (uAmp * (
+${shorts.map((k) => `        ${f(k.gain)} * spike1(vec2(${f(k.cos)} * vPx.x + ${f(k.sin)} * vPx.y, ${f(k.cos)} * vPx.y - ${f(k.sin)} * vPx.x), ${f(k.length)} * uScale + uDiscPx, ${f(S.widthPx)} * uScale, wMin)`).join(" +\n")}));` : ""}
     }
     col *= win;
     // 抖动：暗部渐变在 8 位帧缓冲里会出等高线，±0.5 级的噪声把它打散
@@ -169,6 +208,7 @@ const buildFrag = (L) => /* glsl */ `
     ${LOGDEPTH_FRAG}
   }
 `;
+};
 
 export function makeSunGlare(lookName = glareLookName()) {
   const look = LOOKS[lookName];
