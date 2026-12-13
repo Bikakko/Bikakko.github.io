@@ -77,18 +77,24 @@ const {
 
 // 全景按钮回到远景：rig 在下面创建，回调在此刻之后才会被点击触发
 let rig;
+let lightHud;
 const hud = createHud({
   onHome: () => rig.resetView(),
-  // 跳到别的历元时重采轨道线，要素与行星位置保持同一历元
-  onEpoch: (days) => space.rebuildOrbits(days),
+  // 跳到别的历元时重采轨道线，要素与行星位置保持同一历元；同步重置光球发射基准
+  onEpoch: (days) => {
+    space.rebuildOrbits(days);
+    if (lightHud) lightHud.syncEpoch(days);
+  },
 });
 rig = createCameraRig({ canvas, camera, space, hud });
 const labels = createLabels({ space, rig, camera });
 const baryView = createBarycenterView(scene, camera);
 
 // 两个抽屉互不干涉，可同时打开 / 关闭（?time=1 与 ?light=1 也可同给）
-const lightHud = createLightHud({ hud, lightView, getFocusTarget: rig.getFocusTarget });
+lightHud = createLightHud({ hud, lightView, getFocusTarget: rig.getFocusTarget });
 const timePanel = createTimePanel({ hud });
+// ?light=1 启动时在 createLabels 之后才展开抽屉，补测一次底边占位
+labels.measureHandles();
 
 // 调试探针按需加载，正常访问不下载解析
 if (Q.get("debug") === "1") {

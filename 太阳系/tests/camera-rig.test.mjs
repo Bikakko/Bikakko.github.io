@@ -234,3 +234,34 @@ test("未聚焦时天体公转不影响相机朝向", () => {
   camera.getWorldDirection(dir1);
   assert.ok(close(dir0.angleTo(dir1) * 180 / Math.PI, 0, 1e-9), "自由视角不应被公转带动");
 });
+
+test("自由视角拖动旋转后清除滚轮粘性锚点，不再回跳到旧天体", () => {
+  const { rig, orbit, camera, planets, cvs, step, wheel } = makeRig();
+  const earth = planets.find(p => p.cfg.name === "地球");
+  step(1);
+
+  // 把地球投影到屏幕，朝地球所在像素滚轮缩放 → 锁定粘性锚点为「地球」
+  camera.updateMatrixWorld();
+  const proj = earth.group.position.clone().project(camera);
+  const ex = (proj.x * 0.5 + 0.5) * innerWidth;
+  const ey = (-proj.y * 0.5 + 0.5) * innerHeight;
+  wheel(-100, ex, ey);
+  assert.equal(rig.getZoomAnchorName(), "地球", "初始滚轮应锚定地球");
+
+  // 左键拖动旋转把地球转开（超过 6px 拖动阈值）
+  const fire = (t, e) => (cvs[t] || []).forEach(fn => fn(e));
+  fire("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: ex, clientY: ey });
+  fire("pointermove", { pointerType: "mouse", button: 0, pointerId: 1, clientX: ex + 300, clientY: ey });
+  fire("pointerup", { pointerType: "mouse", button: 0, pointerId: 1, clientX: ex + 300, clientY: ey });
+
+  assert.equal(rig.getZoomAnchorName(), null, "拖动旋转接管相机后应清空旧的滚轮锚点");
+
+  // 在原屏幕坐标附近再次滚动（此时该位置已不再是地球）：不应继续粘住地球
+  step(10);
+  wheel(-100, ex, ey);
+  assert.notEqual(rig.getZoomAnchorName(), "地球",
+    "拖动后在原屏幕坐标滚动，不应再命中拖动前的粘性锚点地球");
+  // 若旧锚点未清空，orbit.tDist 会被拉向地球，panOffset 也会向地球方向补偿
+  assert.ok(orbit.target.distanceTo(earth.group.position) > 1,
+    "空白处推拉不应把目标拉向旧锚点地球");
+});

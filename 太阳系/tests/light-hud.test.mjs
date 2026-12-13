@@ -328,3 +328,37 @@ test("读数只在值变化时重写 DOM（脏检查）", () => {
   assert.equal(stepWrites, 0);
   assert.equal(rateWrites, 0);
 });
+
+test("时间面板向后跳转或回到现在时，光球发射基准同步重置（不冻结也不爆表）", () => {
+  const { lightHud, nodes, advanceSimTime, setSimTimeCalls } = setup();
+  // 先拖到 1000 光秒并前进 30 秒
+  const bar = nodes.get("lightBar");
+  bar.handlers.pointerdown[0]({ pointerId: 1, clientX: 150, preventDefault() {} });
+  assert.ok(lightHud.getLightSec() > 600);
+  advanceSimTime(30 / 86400);
+  lightHud.tick();
+  const prevSec = lightHud.getLightSec();
+  assert.ok(prevSec > 630);
+
+  // 向后跳转 1 天（模拟时间面板「−1 天」或输入更早日期）：
+  // 旧逻辑下 emissionT 停留在未来，getLightSec() 会被死死钳在 0 长达一整天
+  advanceSimTime(-1);
+  lightHud.syncEpoch();
+  assert.equal(lightHud.getLightSec(), 0, "向后跳转应重置光球发射基准到新历元");
+  advanceSimTime(5 / 86400);
+  lightHud.tick();
+  assert.ok(Math.abs(lightHud.getLightSec() - 5) < 1e-8,
+    "向后跳转后继续播放，光球应立刻从 0 正常推进而非冻结");
+
+  // 向前大幅跳转（如从历史年份点「现在」跨过数年）：不应爆表到上万小时
+  advanceSimTime(3650);
+  lightHud.syncEpoch();
+  assert.equal(lightHud.getLightSec(), 0, "大幅跳转后应归零而非按多年时间差爆表");
+  assert.equal(nodes.get("lightClock").textContent, "00:00:00");
+
+  // 源码接线检查：main.js 应在 onEpoch 中把历元跳变同步给 lightHud
+  const mainSrc = readFileSync(new URL("../assets/solar/main.js", import.meta.url), "utf8");
+  assert.match(mainSrc, /onEpoch:[\s\S]*?lightHud\.syncEpoch\(/,
+    "main.js 的 onEpoch 必须同步通知 lightHud");
+  assert.equal(setSimTimeCalls, undefined);
+});

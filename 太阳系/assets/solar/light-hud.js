@@ -186,6 +186,14 @@ export function createLightHud({ hud, lightView, getFocusTarget = () => null }) 
     scrubOffsetSec = 0;
     render();
   }
+  function syncEpoch(days = hud.getSimTime()) {
+    if (emissionT === null) return;
+    // 时间面板跳转到新历元（尤其向后步进或回到现在）时重置发射基准，
+    // 避免 simTime < emissionT 冻结光球，或跨度数年导致光行时爆表。
+    emissionT = days;
+    scrubOffsetSec = 0;
+    if (on) render();
+  }
   function scrubTo(sec) {
     // 只定位光球的光行时，不改写 simTime，也不改变太阳系的播放状态
     const target = Math.min(endSeconds, Math.max(0, sec));
@@ -247,5 +255,5 @@ export function createLightHud({ hud, lightView, getFocusTarget = () => null }) 
     lightView.setVisible(false);
   }
 
-  return { tick, isOn: () => on, getLightSec, close: () => setOn(false) };
+  return { tick, isOn: () => on, getLightSec, close: () => setOn(false), syncEpoch };
 }

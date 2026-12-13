@@ -222,7 +222,7 @@ export function createCameraRig({ canvas, camera, space, hud }) {
 
   function takeOverCamera() {
     focus.cancelFlight();
-    zoomRefDist = 0;
+    cancelZoom();
     orbit.tDist = orbit.dist;
     orbit.tTheta = orbit.theta;
     orbit.tPhi = orbit.phi;

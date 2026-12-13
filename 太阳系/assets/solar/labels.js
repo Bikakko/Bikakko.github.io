@@ -59,9 +59,12 @@ export function createLabels({ space, rig, camera }) {
   /* 底边两个固定把手（右下「操作说明」、左下「光速」）会压住钉在底缘的标签。
      量的是容器而非把手：抽屉展开后内容区也在避让范围内。
      测量结果缓存：逐帧读 getBoundingClientRect 会逼浏览器每帧重排，
-     与「用 transform 定位避免触发布局」的初衷相悖。只在 resize 与点击后重测。 */
+     与「用 transform 定位避免触发布局」的初衷相悖。只在 resize、点击或 L 键
+     开关抽屉后的下一帧重测一次，避免捕获阶段抢在类切换前测到旧尺寸。 */
   let handles = [];
+  let handlesDirty = false;
   function measureHandles() {
+    handlesDirty = false;
     handles = [];
     for (const sel of [".tip", ".light-panel"]) {
       const el = document.querySelector(sel);
@@ -74,9 +77,14 @@ export function createLabels({ space, rig, camera }) {
     }
   }
   measureHandles();
-  addEventListener("resize", measureHandles);
-  // 抽屉开合不触发 resize，但会改变占位：点击后重测一次即可
-  document.addEventListener("click", measureHandles, true);
+  const markHandlesDirty = () => { handlesDirty = true; };
+  addEventListener("resize", markHandlesDirty);
+  // 按钮回调会 stopPropagation，在捕获阶段标脏即可；真正重测推迟到下一次 updateLabels()
+  // （此时事件派发与 .open/.on 类切换已完成）
+  document.addEventListener("click", markHandlesDirty, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "KeyL" || e.key === "Enter" || e.key === " ") markHandlesDirty();
+  }, true);
 
   // 标签宽约 150px（「海王星 30.07 AU」最宽），按一半算横向占用；高约 22px
   const LABEL_HALF_W = 78;
@@ -95,6 +103,7 @@ export function createLabels({ space, rig, camera }) {
   }
 
   function updateLabels() {
+    if (handlesDirty) measureHandles();
     const halfW = innerWidth / 2, halfH = innerHeight / 2;
     const tanHalf = Math.tan(camera.fov * Math.PI / 360);
 
@@ -174,5 +183,5 @@ export function createLabels({ space, rig, camera }) {
     }
   }
 
-  return { updateLabels };
+  return { updateLabels, measureHandles };
 }
