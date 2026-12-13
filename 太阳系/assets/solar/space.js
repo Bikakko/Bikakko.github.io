@@ -14,6 +14,7 @@ import {
   LOGDEPTH_PARS_VERT, LOGDEPTH_VERT, LOGDEPTH_PARS_FRAG, LOGDEPTH_FRAG,
 } from "./shaders.js";
 import { makeMinDot } from "./dots.js";
+import { makeSunGlare } from "./sun-glare.js";
 import { orbitalPointAtE } from "./orbit-math.js";
 import {
   buildOrbitTable, nearestOnOrbit, coarseThreshold, planAdaptive, fillCameraRelative,
@@ -228,6 +229,7 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uOpacity: { value: opacity },
       uTime: sunUniforms.uTime,
       uProx: sunUniforms.uProx,
+      uVis: sunUniforms.uVis,
     },
     transparent: true, depthWrite: false, depthTest: false,
     blending: THREE.AdditiveBlending,
@@ -245,6 +247,7 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uniform float uOpacity;
       uniform float uTime;
       uniform float uProx;
+      uniform float uVis;
       varying vec2 vUv;
       ${LOGDEPTH_PARS_FRAG}
       void main() {
@@ -254,6 +257,8 @@ function buildCorona(radius, opacity, color, sunUniforms) {
         a *= 0.82 + 0.18 * sin(uTime * 0.7);
         // 贴近时收弱光晕，避免近距离观测被加性光雾糊满屏（保留少许热雾）
         a *= mix(1.0, 0.25, uProx);
+        // 太阳被前景天体掩住时淡出：面片不测深度，否则会透过行星亮起来
+        a *= uVis;
         gl_FragColor = vec4(uColor, a * uOpacity);
         ${LOGDEPTH_FRAG}
       }
@@ -391,6 +396,8 @@ export function createSpace(scene, renderer) {
   const sunUniforms = {
     uTime: { value: 0 }, uProx: { value: 0 },
     uDrift: { value: new THREE.Vector4(0, 0, 1, 0) },
+    // 日面被前景天体遮挡后的可见度，由 main.js 每帧经 updateSunGlare 写入
+    uVis: { value: 1 },
   };
   const sunGroup = new THREE.Group();
   const sunMesh = buildSun(sunUniforms, sunGroup);
@@ -414,6 +421,9 @@ export function createSpace(scene, renderer) {
     sunGroup.add(c);
     return c;
   });
+  // 远景眩光：屏幕空间定尺寸的加性面片，近景权重为 0（见 sun-glare.js）
+  const sunGlare = makeSunGlare(sunUniforms.uVis);
+  sunGroup.add(sunGlare);
   scene.add(sunGroup);
 
   // 太阳旁边的体光源（只给标准材质的月球打光；行星使用自定义 shader）
@@ -550,6 +560,7 @@ export function createSpace(scene, renderer) {
 
   return {
     stars, sunUniforms, sunGroup, sunMesh, sunRecord, coronas, sunDot,
+    sunGlare,
     planets, focusables, clickable, rebuildOrbits, updateOrbits,
     moonMesh: moonRecord ? moonRecord.mesh : null,
     moonDot: moonRecord ? moonRecord.dot : null,

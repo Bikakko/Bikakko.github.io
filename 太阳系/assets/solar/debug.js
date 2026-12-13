@@ -225,6 +225,8 @@ export function installDebug({ space, rig, hud, camera, lightHud, timePanel }) {
       return { name, count, points: out };
     },
     get zoomAnchor() { return rig.getZoomAnchorName(); },
+    // 太阳远景眩光探针：日面像素半径、远近权重（近景为 0）、距离尺度与遮挡可见度
+    get glare() { return space.sunGlare ? space.sunGlare.userData.state : null; },
     // 环探针：核对环材质的光度学几何量（太阳方向/相机位置须在环局部系里）
     // 以及行星 shader 收到的物体空间太阳方向——阴影算错时这里最先暴露
     ring(name) {

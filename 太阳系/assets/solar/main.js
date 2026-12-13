@@ -12,6 +12,7 @@ import { createSpace } from "./space.js";
 import { updatePlanets, updateSun } from "./body-system.js";
 import { updateRingShading } from "./ring-shading.js";
 import { updateMinDot } from "./dots.js";
+import { updateSunGlare } from "./sun-glare.js";
 import { createHud } from "./hud.js";
 import { createCameraRig } from "./camera.js";
 import { createLabels } from "./labels.js";
@@ -70,7 +71,7 @@ const space = createSpace(scene, renderer);
 // 光速视觉层必须在 renderer.compile 之前加入场景，着色器才会预编译
 const lightView = createLightView(scene, camera);
 const {
-  stars, sunUniforms, sunRecord, coronas, sunDot,
+  stars, sunUniforms, sunRecord, coronas, sunDot, sunGlare,
   planets, moonMesh, moonDot,
 } = space;
 
@@ -111,6 +112,9 @@ const MOON_DOT_STYLE   = { maxOpacity: 0.50, sizeMax: 9,  sizeMin: 4, sizeSlope:
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 
 const tmpV = new THREE.Vector3();
+// 太阳眩光的遮挡体：八颗行星 + 月球（世界坐标，每帧取本帧位置）
+const occluders = planets.map(p => ({ pos: p.group.position, radius: p.cfg.radius }));
+if (moonMesh) occluders.push({ pos: tmpV, radius: MOON_CFG.radius });
 let prevMs = performance.now();
 
 function animate() {
@@ -141,6 +145,12 @@ function animate() {
   // 环的光度学/阴影几何量必须在相机就位之后换算（要用本帧相机位置）
   for (const p of planets) updateRingShading(p, camera);
 
+  // 太阳远景眩光：日面像素半径、距离尺度与遮挡可见度都要用本帧相机
+  if (moonMesh) moonMesh.getWorldPosition(tmpV);
+  const glare = updateSunGlare(
+    sunGlare, camera, innerWidth, innerHeight, ORIGIN, SUN_CFG.radius, occluders,
+    renderer.getPixelRatio());
+
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;
   // 较差自转按模拟时间（天）推进，与刚体自转同一时间基准。绝对时间不进 shader：
@@ -158,6 +168,8 @@ function animate() {
 
   // 太阳指示点：按投影尺寸淡入淡出，与行星光点同一规则
   updateMinDot(sunDot, ORIGIN, SUN_CFG.radius, camera, innerHeight, SUN_DOT_STYLE);
+  // 眩光接管了「太阳在远景里可见」这件事，指示点随之淡出，免得叠两层光斑
+  sunDot.material.opacity *= 1 - glare.weight;
 
   // 太阳系质心标记：仅聚焦太阳时显示（纯展示，不进聚焦列表）
   const focus = rig.getFocusTarget();
@@ -168,7 +180,7 @@ function animate() {
 
   // 月球指示点：球体仍是亚像素大小时显示
   if (moonMesh && moonDot) {
-    moonMesh.getWorldPosition(tmpV);
+    // tmpV 已在上面取过本帧的月球世界位置
     updateMinDot(moonDot, tmpV, MOON_CFG.radius, camera, innerHeight, MOON_DOT_STYLE);
   }
 
