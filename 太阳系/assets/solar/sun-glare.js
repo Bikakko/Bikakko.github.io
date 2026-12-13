@@ -1,14 +1,17 @@
 /* ============================================================
    太阳系 · Solar · 太阳远景眩光
    远距离看太阳，它不该是一颗暗黄的小球，而该是一颗刺眼的恒星：
-   过曝的亮核 + 内晕 + 大范围外晕 + 八芒星，全部画在一张屏幕空间
-   定尺寸的加性面片上。贴近观察时权重归零（见 sun-glare-math.js），
-   近景外观保持原样。
+   过曝的亮核 + 内晕 + 大范围外晕 + 八芒星，画在屏幕空间定尺寸的加性面片上。
+   贴近观察时权重归零（见 sun-glare-math.js），近景外观保持原样。
 
-   - 尺寸不随距离线性缩小：真实相机里眩光半径只随光通量按幂律缓慢收缩，
-     从 1 AU 到 30 AU 太阳仍然极亮，只是晕圈小一圈（glareScale）。
-   - 面片走深度测试（对数深度），前景天体的轮廓会把亮核正确裁掉；
-     日面整个被掩时再按 sunVisibility 整体淡出。
+   - 尺寸随距离只缓慢收缩（glareScale）。固定曝光的相机里，眩光半径按
+     d^(-2/k) 收缩（PSF 幂律翼，k≈2~3）；但本应用的行星亮度不随日心距变暗，
+     等价于相机始终按当地光照自动曝光——自动曝光下太阳眩光与场景的相对亮度
+     不随距离变，角半径也应基本不变。取 d^(-0.15) 是这个口径下的轻微收缩。
+   - 分两层画：亮核是日面的几何像，走深度测试，被前景天体挡住一半就只露
+     另一半；眩光翼（内晕 / 外晕 / 星芒）是镜头里的散射光，不测深度，会罩在
+     前景天体之上，只按 sunVisibility 整体变暗——日面被挡掉多少，进入镜头
+     的光就少多少。光晕面片是日冕的真实延伸，只被几何遮挡（见 space.js）。
    - 屏幕空间偏移与尺寸一律用 CSS 像素，观感与 devicePixelRatio 无关。
    纯数学部分在 sun-glare-math.js，无 three 依赖，可在 Node 里单测。
    ============================================================ */
@@ -83,6 +86,7 @@ const FRAG = /* glsl */ `
   uniform float uScale;     // 距离尺度（1 AU 处为 1）
   uniform float uSizePx;    // 面片半边长（CSS 像素）
   uniform float uPx;        // devicePixelRatio：把 CSS 像素换算成设备像素
+  uniform float uLayer;     // 0 = 亮核（日面的几何像）；1 = 眩光翼（镜头里的光晕）
   varying vec2 vPx;
   ${LOGDEPTH_PARS_FRAG}
 
@@ -126,10 +130,16 @@ const FRAG = /* glsl */ `
     vec2 diag = vec2(vPx.x + vPx.y, vPx.x - vPx.y) * 0.70710678;
     float s2 = spike(diag, ${f(LOOK.spike2LengthPx)} * uScale + uDiscPx, ${f(LOOK.spikeWidthPx)} * uScale, wMin);
 
-    vec3 col = vec3(1.0) * core
-      + ${v3(LOOK.warm)} * (${f(LOOK.glowGain)} * g1)
-      + ${v3(LOOK.amber)} * (${f(LOOK.haloGain)} * g2 + ${f(LOOK.veilGain)} * g3)
-      + ${v3(LOOK.warm)} * (${f(LOOK.spikeGain)} * s1 + ${f(LOOK.spike2Gain)} * s2);
+    vec3 col;
+    if (uLayer < 0.5) {
+      // 亮核：日面本身的几何像，会被前景天体挡住
+      col = vec3(1.0) * core;
+    } else {
+      // 眩光翼：内晕 + 外晕 + 眩光幕 + 星芒
+      col = ${v3(LOOK.warm)} * (${f(LOOK.glowGain)} * g1)
+        + ${v3(LOOK.amber)} * (${f(LOOK.haloGain)} * g2 + ${f(LOOK.veilGain)} * g3)
+        + ${v3(LOOK.warm)} * (${f(LOOK.spikeGain)} * s1 + ${f(LOOK.spike2Gain)} * s2);
+    }
     col *= win;
     // 抖动：暗部渐变在 8 位帧缓冲里会出等高线，±0.5 级的噪声把它打散
     col += (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -141,38 +151,45 @@ const FRAG = /* glsl */ `
   }
 `;
 
-/**
- * visUniform：与光晕面片共用的遮挡可见度 uniform（同一对象），
- * 每帧由 updateSunGlare 写入，光晕据此在太阳被掩时一起淡出。
- */
-export function makeSunGlare(visUniform) {
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uViewport: { value: new THREE.Vector2(1, 1) },
-      uSizePx: { value: GLARE_QUAD_PX },
-      uFront: { value: 0 },
-      uDiscPx: { value: 0 },
-      uScale: { value: 1 },
-      uWeight: { value: 0 },
-      uPx: { value: 1 },
-      uVis: visUniform,
-    },
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-  // 屏幕空间定尺寸，物体包围球没有意义
-  mesh.frustumCulled = false;
-  // 在轨道线/光晕（0、-1）之后叠加，行星光点（2）仍画在它上面
-  mesh.renderOrder = 1;
-  mesh.visible = false;
-  mesh.userData.state = null;
-  return mesh;
+export function makeSunGlare() {
+  // 两层共用同一组 uniform（同一个对象），只有 uLayer 与深度测试不同
+  const shared = {
+    uViewport: { value: new THREE.Vector2(1, 1) },
+    uSizePx: { value: GLARE_QUAD_PX },
+    uFront: { value: 0 },
+    uDiscPx: { value: 0 },
+    uScale: { value: 1 },
+    uWeight: { value: 0 },
+    uPx: { value: 1 },
+  };
+  const geo = new THREE.PlaneGeometry(2, 2);
+  const makeLayer = (layer, depthTest) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...shared, uLayer: { value: layer } },
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    // 屏幕空间定尺寸，物体包围球没有意义
+    mesh.frustumCulled = false;
+    // 在轨道线/光晕（0、-1）之后叠加，行星光点（2）仍画在它上面
+    mesh.renderOrder = 1;
+    return mesh;
+  };
+  const group = new THREE.Group();
+  // 亮核走深度测试：日面被行星挡住一半，亮核就只露出那一半。
+  // 眩光翼不测深度：它是镜头/眼睛里的散射光，会罩在前景天体之上
+  // （真实照片里行星或月面的边缘会被太阳的眩光洗白），只按可见度整体变暗。
+  group.add(makeLayer(0, true), makeLayer(1, false));
+  group.visible = false;
+  group.userData.state = null;
+  group.userData.uniforms = shared;
+  return group;
 }
 
 const _v = new THREE.Vector3();
@@ -183,7 +200,7 @@ const _v = new THREE.Vector3();
  * 返回本帧状态（调试探针用）；近景权重为 0 时面片直接隐藏，不占填充率。
  */
 export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, bodies, pixelRatio = 1) {
-  const u = glare.material.uniforms;
+  const u = glare.userData.uniforms;
   // 状态对象只建一次、逐帧原地改写，避免每帧产生垃圾
   const state = glare.userData.state || (glare.userData.state = {
     discPx: 0, weight: 0, scale: 1, vis: 1, inFront: false,
@@ -192,7 +209,6 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
 
   if (!(viewW > 0) || !(viewH > 0)) {
     glare.visible = false;
-    u.uVis.value = 1;
     return state;
   }
 
@@ -221,7 +237,5 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
   u.uPx.value = pixelRatio > 0 ? pixelRatio : 1;
   u.uViewport.value.set(viewW, viewH);
   glare.visible = state.inFront && alpha > 0.002;
-  // 光晕面片不测深度，日面被掩时靠这个 uniform 一起淡出
-  u.uVis.value = vis;
   return state;
 }

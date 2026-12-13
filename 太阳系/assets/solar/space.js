@@ -220,7 +220,11 @@ function buildSun(sunUniforms, sunGroup) {
   return m;
 }
 
-// 光晕：面向相机的面片，加性混合
+// 光晕：面向相机的面片，加性混合。
+// 面片原本不测深度（画在日面之上），代价是太阳被行星挡住时它会透过行星发亮。
+// 现在改走深度测试：把面片沿视线整体拉近 1.05 R☉，透视投影下屏幕位置与大小
+// 不变，深度落在日面最近点之前——既照旧画在日面之上，又被更近的天体正确遮住。
+// 光晕是日冕的真实延伸，被遮住的部分不该透出来，也不该因为日面被掩而整体变暗。
 function buildCorona(radius, opacity, color, sunUniforms) {
   const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
   const mat = new THREE.ShaderMaterial({
@@ -229,16 +233,19 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uOpacity: { value: opacity },
       uTime: sunUniforms.uTime,
       uProx: sunUniforms.uProx,
-      uVis: sunUniforms.uVis,
     },
-    transparent: true, depthWrite: false, depthTest: false,
+    transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       ${LOGDEPTH_PARS_VERT}
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        // 面片垂直于视线，四个顶点的视图深度相同，可以整体缩放
+        float depth = max(-mv.z, 1e-9);
+        mv.xyz *= max(depth - ${(SUN_CFG.radius * 1.05).toFixed(8)}, depth * 0.5) / depth;
+        gl_Position = projectionMatrix * mv;
         ${LOGDEPTH_VERT}
       }
     `,
@@ -247,7 +254,6 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       uniform float uOpacity;
       uniform float uTime;
       uniform float uProx;
-      uniform float uVis;
       varying vec2 vUv;
       ${LOGDEPTH_PARS_FRAG}
       void main() {
@@ -257,8 +263,6 @@ function buildCorona(radius, opacity, color, sunUniforms) {
         a *= 0.82 + 0.18 * sin(uTime * 0.7);
         // 贴近时收弱光晕，避免近距离观测被加性光雾糊满屏（保留少许热雾）
         a *= mix(1.0, 0.25, uProx);
-        // 太阳被前景天体掩住时淡出：面片不测深度，否则会透过行星亮起来
-        a *= uVis;
         gl_FragColor = vec4(uColor, a * uOpacity);
         ${LOGDEPTH_FRAG}
       }
@@ -396,8 +400,6 @@ export function createSpace(scene, renderer) {
   const sunUniforms = {
     uTime: { value: 0 }, uProx: { value: 0 },
     uDrift: { value: new THREE.Vector4(0, 0, 1, 0) },
-    // 日面被前景天体遮挡后的可见度，由 main.js 每帧经 updateSunGlare 写入
-    uVis: { value: 1 },
   };
   const sunGroup = new THREE.Group();
   const sunMesh = buildSun(sunUniforms, sunGroup);
@@ -422,7 +424,7 @@ export function createSpace(scene, renderer) {
     return c;
   });
   // 远景眩光：屏幕空间定尺寸的加性面片，近景权重为 0（见 sun-glare.js）
-  const sunGlare = makeSunGlare(sunUniforms.uVis);
+  const sunGlare = makeSunGlare();
   sunGroup.add(sunGlare);
   scene.add(sunGroup);
 
