@@ -223,7 +223,17 @@ function animate() {
 
   // 4) 光晕/星壳跟着「本帧」相机走：必须在 updateCamera 之后，
   //    否则快速拖动时用的是上一帧姿态，日冕面片会歪斜、星壳横向游移
-  for (const c of coronas) c.quaternion.copy(camera.quaternion);
+  //    特写时若太阳圆盘已撑满含平移在内的最远屏幕角点，日缘外日冕完全不可见，跳过四层透明过绘
+  const halfDiagTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * Math.hypot(camera.aspect || 1, 1);
+  const camDist = camera.position.length();
+  tmpV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const cosT = camDist > 1e-9 ? Math.min(1, Math.max(-1, -camera.position.dot(tmpV) / camDist)) : 1;
+  const maxViewAng = Math.acos(cosT) + Math.atan(halfDiagTan);
+  const coronaVis = maxViewAng >= Math.PI / 2 || camDist * Math.sin(maxViewAng) >= SUN_CFG.radius * 0.985;
+  for (const c of coronas) {
+    c.visible = coronaVis;
+    if (coronaVis) c.quaternion.copy(camera.quaternion);
+  }
   stars.points.position.copy(camera.position);
 
   // 5) 光速层：天体位置始终取本帧 simTime；光行时可含标尺的独立预览偏移
