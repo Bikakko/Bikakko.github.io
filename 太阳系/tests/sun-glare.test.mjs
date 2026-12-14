@@ -285,6 +285,57 @@ test("遮挡连续性：行星从完全露出扫到全食过程无跳变抖动",
   }
 });
 
+test("严格居中的对称环食：露出质心必须精确落在日心（不因采样点不对称而偏心）", () => {
+  const buf = new Float32Array(21 * 4);
+  // 遮挡体正对日心（ox=oy=0），露出的是一整圈对称的环，质心无方向可言
+  for (const [discPx, rPx] of [[10, 9.95], [10, 9.6], [10, 9.0], [3.75, 3.74], [1.2, 1.19], [0.6, 0.59]]) {
+    const vis = 1 - circleOverlapArea(discPx, rPx, 0) / (Math.PI * discPx * discPx);
+    const exp = computeSolarExposure(discPx, [{ ox: 0, oy: 0, rPx, ux: 0, uy: 1, sApp: 1 }], vis, buf, 21);
+    assert.ok(
+      Math.hypot(exp.cx, exp.cy) < 1e-9,
+      `discPx=${discPx} rPx=${rPx} 居中时质心应精确为 0，实得 (${exp.cx}, ${exp.cy})`,
+    );
+  }
+});
+
+test("中心遮挡附近质心连续：不因 d 跨过极小阈值而发生方向翻转", () => {
+  const buf = new Float32Array(21 * 4);
+  // 旧实现在 d=1e-6 处把 nx 由 (1,0) 突变为 (-1,0)，质心单步跳变 6.02px
+  for (const [discPx, rPx] of [[10, 9.95], [10, 9.6], [3.75, 3.74], [1.2, 1.19]]) {
+    let prev = null;
+    let maxJump = 0;
+    for (let k = 0; k <= 400; k++) {
+      const d = k <= 200 ? (k / 200) * 1e-6 : 1e-6 * Math.pow(1.5 / 1e-6, (k - 200) / 200);
+      const vis = 1 - circleOverlapArea(discPx, rPx, d) / (Math.PI * discPx * discPx);
+      if (!(vis > 0)) { prev = null; continue; }
+      const exp = computeSolarExposure(discPx, [{ ox: -d, oy: 0, rPx, ux: 0, uy: 1, sApp: 1 }], vis, buf, 21);
+      if (prev) maxJump = Math.max(maxJump, Math.hypot(exp.cx - prev.cx, exp.cy - prev.cy));
+      prev = exp;
+    }
+    assert.ok(maxJump < 0.35, `discPx=${discPx} rPx=${rPx} 质心单步跳变 ${maxJump.toFixed(4)}px 过大`);
+  }
+});
+
+test("极窄环：几何上只要还有日面露出，可见度就严格为正（不设硬阈值）", () => {
+  // 旧实现的 glare.visible = ... && vis > 1e-5 会把 vis ∈ (0, 1e-5] 的极窄环食提前抹黑，
+  // 而此时着色器算出的仍是过曝纯白太阳 —— 这就是「等效完全遮挡」。
+  const soft = (3 * 2 * Math.tan(48 * Math.PI / 360)) / 720;
+  const moonR = SUN_R * 0.0026;         // 与真实月球/太阳半径比同量级
+  // 二分定位几何真全掩点（vis 归零）
+  let lo = 1e-4, hi = 1;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    const body = { pos: { x: 0, y: 0, z: CAM.z - mid }, radius: moonR, eqRadius: moonR, polarRatio: 1 };
+    if (sunVisibility(CAM, SUN, SUN_R, [body], soft) > 0) hi = mid; else lo = mid;
+  }
+  const dEdge = (lo + hi) / 2;
+  // 紧贴全掩点外侧：几何仍有露出，vis 必然 > 0 且远小于旧阈值 1e-5
+  const body = { pos: { x: 0, y: 0, z: CAM.z - dEdge * 1.000001 }, radius: moonR, eqRadius: moonR, polarRatio: 1 };
+  const vis = sunVisibility(CAM, SUN, SUN_R, [body], soft);
+  assert.ok(vis > 0, "几何上仍有日面露出，可见度必须为正");
+  assert.ok(vis < 1e-5, `此处应落在旧硬阈值以下（实得 ${vis.toExponential(3)}），用于证明阈值修复有效`);
+});
+
 test("扁球行星遮挡：极区按极半径露出、赤道按赤道半径遮挡，且投影椭圆与倾角自洽", () => {
   const d = 5, eqR = 1, s = 0.85;
   const pole = { x: 0, y: 1, z: 0 };

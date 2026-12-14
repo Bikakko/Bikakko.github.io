@@ -626,6 +626,8 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
   u.uVisCenter.value.set(visCx, visCy);
   u.uSampleCount.value = sampleCount;
 
-  glare.visible = state.inFront && weight > 0.001 && vis > 1e-5;
+  // 可见性只看「是否还有日面露出」：着色器里的 visFade 已按 uVis 做连续渐隐，
+  // 提前用 CPU 硬阈值切断会把仍处于过曝纯白的极窄环食直接抹黑（等效完全遮挡）
+  glare.visible = state.inFront && weight > 0.001 && vis > 0;
   return state;
 }
