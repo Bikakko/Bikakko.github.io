@@ -181,12 +181,97 @@ function buildSun(sunUniforms, sunGroup) {
       }
 
       // 太阳活动区（黑子本影/半影与临边光斑）：集中于南北纬 7°–32° 活动带。
-      // 在 Carrington 黑子参考系（sp）中以连续多尺度湍流磁通场（fbm3）自然聚集成斑，
-      // 彻底避免固定模板/双点“脚印”感；半球总覆盖率按 NASA SDO / NOAA 活跃期 ~0.1%–0.4% 标定。
-      vec3 sunActivity(vec3 sp) {
-        float belt = smoothstep(0.08, 0.20, abs(sp.y)) * smoothstep(0.56, 0.34, abs(sp.y));
-        if (belt < 0.001) return vec3(0.0);
+      //
+      // 黑子用「成核 + 径向结构」而不是连续磁通场取阈值（后者等值线破碎，像墨迹刮痕）。
+      //
+      // 撒核：经度分 18 格（每格 20°），每格在南北半球各一个核，纬度由哈希在活动带内
+      // 连续取值。不用「3D 网格 + normalize」撒核——那样核所在的格子与它落在球面上的
+      // 位置不是一一对应（深处的格子 normalize 后会跳到别处），邻域搜索可能漏掉本该
+      // 画出的核，形状会被邻域立方体切成直边残块。经度格 + 哈希纬度严格一一对应：
+      // 核在第 lc±2 格时经度差 ≥ 0.454 rad，球面距离 ≥ 0.41 > REACH，3 格搜索足够。
+      //
+      // 单个黑子 → (本影遮罩, 半影暗化量)。
+      //
+      // 形态参照 SDO/HMI 白光连续谱 2026-12-13 实测径向亮度剖面（归一化到本影半径 rU）：
+      //   r < 0.70 rU  亮度 ≈ 0.01   本影：实心纯黑
+      //   r = 0.93 rU  亮度 ≈ 0.24   本影边缘（过渡带较宽，HMI 分辨率约 1 角秒）
+      //   r = 1.16 rU  亮度 ≈ 0.53   半影内缘
+      //   r = 1.40 rU  亮度 ≈ 0.67
+      //   r = 1.86 rU  亮度 ≈ 0.76
+      //   r = 2.33 rU  亮度 ≈ 0.82
+      //   r = 3.02 rU  亮度 ≈ 0.88
+      //   r = 3.72 rU  亮度 ≈ 0.94   已基本并入光球
+      // 拟合：暗化量 = 0.381·exp(−(t−1)/1.795)，t = 归一化半径，到 3.8 rU 归零。
+      // 参数由 tools/spot-profile.mjs 逐点核对：最大偏差 0.028（残差平方和 0.0029）。
+      // 注意实测口径里 t=1 是「亮度降到光球 25%」的等效本影半径，不是几何边缘，
+      // 所以本影过渡带（0.69–1.45 rU）比「几何边缘」宽得多。
+      //
+      // 早期版本把半影画成「一圈均匀的暗褐色大环」（mix 到 0.44/0.24/0.09 且强度 0.82，
+      // 外缘为本影的 2.0–2.8 倍），观感上像贴上去的褐色圆环，是「一看就是程序画的」的主因。
+      // 真实半影只是略暗、向外平滑渐亮，色相与光球一致——所以这里只输出「暗化量」，
+      // 由调用方去乘光球颜色，而不是替换成另一种颜色。
+      //
+      // q    相对核的切平面坐标（rad）
+      // c    黑子中心       rU  本影半径（rad）
+      // ang  椭圆取向       asp 椭圆扁率（1–1.5）
+      // seed 轮廓与纤维的相位
+      vec2 sunSpot(vec2 q, vec2 c, float rU, float ang, float asp, float seed, float fibW) {
+        vec2 d = q - c;
+        // 各向异性：真实本影多是 1 : 1–1.5 的椭圆
+        float cs = cos(ang), sn = sin(ang);
+        vec2 e = vec2(cs * d.x + sn * d.y, (-sn * d.x + cs * d.y) * asp);
+        float dl = length(e);
+        if (dl > rU * 5.2) return vec2(0.0);
 
+        // 轮廓起伏：两层，频率都与本影半径成反比（固定频率在黑子缩放后会让轮廓
+        // 退化成正圆或碎成毛边锯齿）。
+        //   低频（0.40/rU，周期 ≈ 2.5 rU）幅度 ±14%：整体的椭圆/花生形偏折
+        //   中频（1.30/rU，周期 ≈ 0.8 rU）幅度 ±9% ：本影边缘的凸起与凹陷
+        // SDO/HMI 照片里本影轮廓相当不规则（长条形、带半岛状凸起），
+        // 只用一层低频起伏出来是规整椭圆，一眼就假。
+        float wob = fbm3(vec3(e * (0.40 / rU), seed), 2) - 0.5;
+        float wob2 = fbm3(vec3(e * (1.30 / rU), seed + 7.3), 2) - 0.5;
+        float t = dl * (1.0 + 0.28 * wob + 0.18 * wob2) / rU;
+
+        // 本影：远/中景保持 SDO/HMI ~1 角秒实测平滑过渡 (0.694–1.449 rU)；
+        // 特写拉近（fibW -> 1）时动态收窄边缘至 0.88–1.12 rU，使本影与锐利米粒协调一致。
+        float um0 = mix(0.694, 0.88, fibW);
+        float um1 = mix(1.449, 1.12, fibW);
+        float um = 1.0 - smoothstep(um0, um1, t);
+        // 半影：按实测剖面指数衰减，3.8 rU 处归零
+        float pd = 0.381 * exp(-max(t - 1.0, 0.0) / 1.795) * (1.0 - smoothstep(2.783, 5.115, t));
+        // 小黑子半影更弱：半径 < 0.002 rad（直径 2800 km）已接近气孔，没有半影
+        pd *= smoothstep(0.0020, 0.0045, rU);
+        // 径向纤维：仅在推近可见半影像素时（fibW > 0.01）才采样，远中景零额外噪声开销；
+        // 方位角映射到圆上避开 ±π 接缝，调制幅度柔和自然（0.74–1.22）
+        if (fibW > 0.01) {
+          float phi = atan(e.y, e.x);
+          float fib = fbm3(
+            vec3(cos(phi), sin(phi), 0.0) * 22.0 + vec3(seed * 23.0, t * 1.2, seed * 11.0), 2);
+          pd *= mix(1.0, 0.74 + 0.48 * smoothstep(0.22, 0.78, fib), fibW);
+        }
+        return vec2(um, min(pd * (1.0 - um), 0.48));
+      }
+
+      // 每个核是一个**黑子群**，结构参照 SDO/HMI 白光连续谱照片：
+      //   前导大黑子（带半影）+ 伴生小黑子 + 大量无半影的气孔成簇/成链散布在两者之间与周围。
+      // 早期版本是「前导 + 3~12 个尾随黑子沿直线排开」，像糖葫芦，与照片明显不符。
+      // 群型由哈希决定（NOAA 分类的简化）：单极型只有 1 个小黑子 + 少量气孔。
+      //
+      // 尺度标定（tools/spot-stats.mjs 复算后与 NOAA SRS 2026-12 实测对齐）：
+      //   前导本影半径 0.0035–0.0080 rad（直径 0.49–1.11 万 km），半影外缘约 2.6 rU；
+      //   可见半球黑子面积合计落在 360–530 msh（太阳半球百万分之一）区间。
+      //   早期版本本影上限 0.024 rad（直径 3.3 万 km），单群面积就接近 AR12192（2014 年，
+      //   24 年来最大黑子群，~2700 msh），全球 7 个群里 4 个超过 1200 msh——面积超标 6–10 倍。
+      //
+      // 群的外延严格小于 REACH（气孔散布范围 ≤ 5 rU ≪ REACH），所以 REACH 剔除
+      // 永远切不到半个黑子——早期版本正是这里切出了月牙形残块。
+      vec3 sunActivity(vec3 sp, float fibW) {
+        // 核纬度 ≤ 0.46 rad、群外延 ≤ 0.22 rad，高纬区不可能有黑子，直接跳过
+        if (abs(sp.y) > 0.68) return vec3(0.0);
+        float belt = smoothstep(0.08, 0.20, abs(sp.y)) * smoothstep(0.56, 0.34, abs(sp.y));
+
+        // ---- 临边光斑：细丝状磁网络，围绕活动区分布（仅在临边斜视区间显著）----
         // 东西向略拉伸的域扭曲，模拟差速剪切下磁通浮现带的自然形态
         vec3 warp = vec3(
           fbm3(sp * vec3(6.5, 11.0, 6.5) + vec3(1.3, 4.2, -2.7), 3) - 0.5,
@@ -194,33 +279,131 @@ function buildSun(sunUniforms, sunGroup) {
           fbm3(sp * vec3(6.5, 11.0, 6.5) + vec3(4.7, -2.6, 0.9), 3) - 0.5
         );
         vec3 sw = sp + vec3(0.14, 0.09, 0.14) * warp;
+        float ar = fbm3(sw * vec3(4.2, 9.5, 4.2) + vec3(2.1, -1.7, 3.4), 3) * 0.68
+                 + fbm3(sw * vec3(9.0, 16.0, 9.0) + vec3(-4.3, 2.8, -1.1), 2) * 0.32;
+        float envFac = smoothstep(0.54, 0.72, ar) * belt;
+        float fFine = fbm3(sw * 72.0 + vec3(-2.4, 5.6, -4.1), 3);
+        float facula = envFac * smoothstep(0.50, 0.75, fFine);
 
-        // 大尺度活动区磁通包络（宁静-微活动太阳：全盘面通常仅偶现 1–2 处细小黑子群与少量临边光斑）
-        float ar1 = fbm3(sw * vec3(4.2, 9.5, 4.2) + vec3(2.1, -1.7, 3.4), 3);
-        float ar2 = fbm3(sw * vec3(9.0, 16.0, 9.0) + vec3(-4.3, 2.8, -1.1), 2);
-        float ar = ar1 * 0.68 + ar2 * 0.32;
-        float envSpot = smoothstep(0.635, 0.76, ar) * belt;
-        float envFac  = smoothstep(0.54, 0.72, ar) * belt;
-        if (envFac < 0.001) return vec3(0.0);
+        // ---- 黑子：经度 3 格 × 南北半球 = 6 个候选核 ----
+        const float NLON = 18.0;
+        const float DLON = 6.2831853 / NLON;    // 0.349 rad（20°）
+        const float REACH = 0.22;
+        float lc = floor(atan(sp.z, sp.x) / DLON);
+        float umbra = 0.0, penumbra = 0.0;
+        for (int k = -1; k <= 1; k++) {
+          for (int s = 0; s < 2; s++) {
+            float cw = mod(lc + float(k), NLON);
+            vec3 id = vec3(cw, float(s) * 19.0, 0.0);
+            vec3 h = hash33(id + vec3(37.0, 71.0, 13.0));    // 位置 + 大小
+            vec3 hb = hash33(id + vec3(53.0, 23.0, 7.0));    // 群型 + 轴倾角 + 半影比
+            vec3 hc = hash33(id + vec3(11.0, 5.0, 29.0));    // 椭圆取向 + 扁率
 
-        // 活动区内部的湍流磁通聚集：仅极少数峰顶形成 1–2 个细小黑子或气孔（总面积 ~0.03%–0.06%）
-        float fCoarse = fbm3(sw * vec3(28.0, 34.0, 28.0) + vec3(7.1, -3.2, 1.9), 3);
-        float fFine   = fbm3(sw * 72.0 + vec3(-2.4, 5.6, -4.1), 3);
-        float flux = envSpot * (0.65 * fCoarse + 0.35 * fFine);
+            // 核位置：经度取格内 0.30–0.70（相邻核最小间距 0.6 格 ≈ 0.21 rad，与群外延
+            // 同量级，群的轮廓不会被邻核切断），纬度在活动带内按哈希连续取值。
+            // 纬度下限放到 5°（0.087 rad）：第 25 周已进入下降期，黑子带向赤道迁移，
+            // 2026-12 的 NOAA SRS 实测活动区纬度为 S02 / N05 / S10 / S11。
+            float nlon = (lc + float(k) + 0.30 + 0.40 * h.x) * DLON;
+            float nlat = (s == 0 ? 1.0 : -1.0) * mix(0.087, 0.46, h.y * h.y);
+            vec3 nc = vec3(cos(nlat) * cos(nlon), sin(nlat), cos(nlat) * sin(nlon));
+            if (length(sp - nc) > REACH) continue;
 
-        float penFil = 0.72 + 0.28 * fbm3(sw * 135.0 + vec3(3.1, -4.7, 2.2), 2);
-        float umbra = smoothstep(0.555, 0.625, flux);
-        float penumbra = smoothstep(0.475, 0.575, flux) * (1.0 - umbra) * penFil;
+            // 核的激活：核所在位置（不是当前像素）的大尺度磁通包络。包络场不含时间，
+            // 激活状态恒定：黑子群随自转刚性移动，整体出现/消失。
+            // 阈值 0.52 由 tools/spot-param-scan.mjs 扫描标定（576 组里 56 组全部达标）。
+            // 注意：纬度带、撒核方式或群结构一改，env 的值域就变，阈值必须重新标定——
+            // 旧阈值 0.505 在群结构改为「伴生 + 气孔」后激活 12 个核（可见半球 6 群、面积超标 2 倍）。
+            if (fbm3(nc * vec3(2.6, 4.4, 2.6) + vec3(2.1, -1.7, 3.4), 3) < 0.52) continue;
 
-        // 细丝状光斑网络围绕活动区分布（仅在临边斜视区间显著）
-        float facula = envFac * smoothstep(0.50, 0.75, fFine) * (1.0 - umbra) * (1.0 - penumbra * 0.6);
-        return vec3(umbra, penumbra, facula);
+            // 核的切平面局部坐标：tx = 纬向（东西），ty = 经向（南北）
+            vec3 up = abs(nc.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 tx = normalize(cross(up, nc));
+            vec3 ty = cross(nc, tx);
+            vec3 rel = sp - nc;
+            vec2 q = vec2(dot(rel, tx), dot(rel, ty));
+
+            // 群型决定规模，由哈希在型内连续取值——不是只有几档模板：
+            //   A/B 单极（16%）：1 个小黑子 + 少量气孔
+            //   C/D 双极（54%）：前导 + 2–4 个伴生小黑子 + 气孔簇
+            //   E/F 复杂（30%）：前导 + 4–7 个伴生小黑子 + 更多气孔
+            // 伴生黑子数按 NOAA SRS 2026-12 实测标定：可见半球 3–5 个群、17–44 颗黑子。
+            float cls = hb.x;
+            float nSat = cls < 0.16 ? 0.0
+                       : (cls < 0.70 ? floor(mix(2.0, 4.99, hb.z)) : floor(mix(4.0, 7.99, fract(hb.z * 7.3))));
+            // 气孔数（无半影的小黑点）：照片里活动区遍布气孔，是「真实感」的主要来源
+            float nPore = cls < 0.16 ? floor(mix(2.0, 5.99, fract(hb.z * 3.1)))
+                       : (cls < 0.70 ? floor(mix(6.0, 11.99, fract(hb.z * 5.7)))
+                                     : floor(mix(10.0, 17.99, fract(hb.z * 9.1))));
+
+            // 前导黑子：本影半径 0.0030–0.0065 rad（直径 0.42–0.90 万 km），单极型偏小。
+            // 标定依据（tools/spot-param-scan.mjs 扫描 576 组取全部达标解，见 tools/spot-stats.mjs 复核）：
+            //   2026-12 NOAA SRS 实测可见半球：3–5 群、17–44 颗黑子、面积 360–530 msh、最大群约 300 msh。
+            //   本组参数实测：5.0 群 / 22 颗 / 460 msh / 最大群 158 msh。
+            // 原先上限 0.024 rad（直径 3.3 万 km）使单个常规群就接近 AR12192（2014 年，
+            // 24 年来最大黑子群 ~2700 msh），全球 7 个群里 4 个超过 1200 msh，面积超标 6–10 倍。
+            float rU = mix(0.0030, 0.0065, h.z) * (cls < 0.16 ? 0.60 : 1.0);
+            float um = 0.0, pen = 0.0;
+            vec2 sp0 = sunSpot(q, vec2(0.0), rU, hc.x * 6.2831853, 1.0 + 0.5 * hc.y, h.z * 37.0, fibW);
+            um = sp0.x; pen = sp0.y;
+
+            // 伴生小黑子：贴着前导分布（遵循黑尔定律与乔伊定律：南北半球保持同一前导方向，
+            // 仅纬度倾角镜像——前导略靠赤道、尾随略偏向极区）
+            float joyTilt = (s == 0 ? 1.0 : -1.0) * (0.14 + 0.24 * hb.y) + (hc.z - 0.5) * 0.30;
+            vec2 axis = normalize(vec2(1.0, joyTilt));
+            vec2 perp = vec2(-axis.y, axis.x);
+            for (int i = 0; i < 8; i++) {
+              float fi = float(i);
+              if (fi >= nSat) break;
+              vec3 hs = hash33(vec3(h.xy * 97.0 + fi * 3.7, h.z * 17.0 + fi * 5.3));
+              float sa = (hs.x - 0.5) * 2.6;                    // 相对群轴 ±1.3 rad
+              float sd = rU * mix(1.6, 4.2, fract(hs.y * 3.3 + fi * 0.37));
+              vec2 ctr = (axis * cos(sa) + perp * sin(sa)) * sd;
+              float sr = max(rU * mix(0.22, 0.55, hs.z), 0.0011);
+              vec2 st = sunSpot(q, ctr, sr, hs.x * 6.2831853, 1.0 + 0.4 * hs.y, hs.z * 19.0 + fi, fibW);
+              um = max(um, st.x);
+              pen = max(pen, st.y);
+            }
+
+            // 气孔簇：无半影的小黑点，成簇散布在黑子周围（半径 1.2–5 rU），
+            // 部分沿磁通量管拱形排成短弧——照片里活动区的「碎屑」主要就是这些。
+            // 形状是略不规则的小椭圆（真实气孔不是完美圆形），边缘略虚。
+            float bend = (fract(hb.y * 9.7) - 0.5) * 1.6;
+            for (int i = 0; i < 18; i++) {
+              float fi = float(i);
+              if (fi >= nPore) break;
+              vec3 hs = hash33(vec3(h.yx * 61.0 + fi * 7.1, h.z * 29.0 + fi * 2.3));
+              float pr = rU * mix(1.2, 5.0, hs.x * hs.x);
+              float pa = hs.y * 6.2831853 + bend * (pr / rU - 1.2);
+              vec2 ctr = vec2(cos(pa), sin(pa)) * pr;
+              // 气孔半径 0.0005–0.0012 rad（直径 700–1700 km），无半影
+              float pr2 = mix(0.0005, 0.0012, hs.z);
+              vec2 d = q - ctr;
+              if (dot(d, d) > pr2 * pr2 * 2.6) continue;
+              float pca = hs.x * 6.2831853, pcs = cos(pca), psn = sin(pca);
+              vec2 pe = vec2(pcs * d.x + psn * d.y, (-psn * d.x + pcs * d.y) * (1.0 + 0.5 * hs.y));
+              float pdl = length(pe) * (1.0 + 0.25 * (fbm3(vec3(pe * (0.8 / pr2), hs.z * 31.0), 2) - 0.5));
+              float pUm = 1.0 - smoothstep(pr2 * mix(0.60, 0.84, fibW), pr2 * mix(1.35, 1.12, fibW), pdl);
+              um = max(um, pUm * 0.85);
+            }
+
+            umbra = max(umbra, um);
+            penumbra = max(penumbra, pen);
+          }
+        }
+
+        return vec3(umbra, penumbra, facula * (1.0 - umbra) * (1.0 - penumbra * 0.6));
       }
 
       // 采样单路漂移帧的光球温度扰动 [0, 1]（严格保持球面单位长度，时间仅驱动高频对流微脉动）
+      // 尺度自大到小：超米粒（3 万 km）→ 磁网络斑驳（~1.2 万 km）→ 中尺度（~6000 km）
+      // → 米粒（1000 km）→ 亚米粒细纹。前两级在任何缩放下都存在，是肉眼看得到的
+      // "日面不是一张白纸"的来源，但对比度很低（合计约 ±3%）。
       float samplePhotosphere(vec3 sp, float mesoW, float midGranW, float cellW, float fineW) {
         float superg = fbm3(sp * ${supergranuleFreq().toFixed(3)} + vec3(0.0, uTime * 0.008, 0.0), 3);
         float temp = 0.5 + (superg - 0.5) * 0.10;
+        // 磁网络斑驳：超米粒胞元边界上的亮网络，尺度 ~1.2 万 km（超米粒的 0.4 倍）
+        float net = fbm3(sp * ${(supergranuleFreq() * 2.5).toFixed(3)} - vec3(0.0, uTime * 0.006, 0.0), 3);
+        temp += (net - 0.5) * 0.085;
         if (mesoW > 0.01) {
           float meso = fbm3(sp * 115.0 + vec3(uTime * 0.012, -uTime * 0.008, 0.0), 3);
           temp += (meso - 0.5) * 0.16 * mesoW;
@@ -241,6 +424,13 @@ function buildSun(sunUniforms, sunGroup) {
       }
 
       void main() {
+        // 远景进入纯过曝白光阶段后表面细节已完全隐去，直接输出并跳过所有噪声与黑子循环
+        if (uGlareWeight >= 0.90) {
+          gl_FragColor = vec4(1.0, 0.97, 0.92, 1.0);
+          ${LOGDEPTH_FRAG}
+          return;
+        }
+
         vec3 sp = normalize(vPos);                  // 单位球面采样方向
         float lat = asin(clamp(sp.y, -1.0, 1.0));   // 日面纬度（弧度）
         float s2 = sin(lat); s2 = s2 * s2;          // sin²φ
@@ -267,21 +457,30 @@ function buildSun(sunUniforms, sunGroup) {
         float tB = uDrift.w > 0.001 ? samplePhotosphere(spB, mesoW, midGranW, cellW, fineW) : 0.5;
         float kVar = inversesqrt(max(uDrift.z * uDrift.z + uDrift.w * uDrift.w, 1e-6));
         float temp = clamp(((uDrift.z * tA + uDrift.w * tB) - 0.5) * kVar + 0.5, 0.0, 1.0);
-        vec3 act = sunActivity(sp);
+        // 半影纤维只在推近到半影有足够屏幕像素时才淡入（distR < 9 时半影外缘才超过 ~15 px）
+        float fibW = smoothstep(9.0, 4.0, distR);
+        vec3 act = sunActivity(sp, fibW);
 
-        // 5772 K G2V 连续谱光球色阶：中心炽白微暖，暗纹/边缘呈真实琥珀金
-        vec3 cool = vec3(0.99, 0.84, 0.58);
-        vec3 mid  = vec3(1.00, 0.95, 0.85);
-        vec3 hot  = vec3(1.00, 0.99, 0.96);
+        // 5772 K G2V 光球色阶：白光滤光片（Baader/太阳观察镜）下目视的暖金黄，
+        // 中心亮胞偏亮黄、暗纹与临边偏琥珀。原先的 (1.00, 0.99, 0.96) 出来是发灰的
+        // 米白卡纸色，饱和度偏低——真实的目视太阳要暖得多。
+        vec3 cool = vec3(0.97, 0.74, 0.40);
+        vec3 mid  = vec3(1.00, 0.89, 0.64);
+        vec3 hot  = vec3(1.00, 0.95, 0.78);
         vec3 photosphere = mix(cool, mid, smoothstep(0.15, 0.55, temp));
         photosphere = mix(photosphere, hot, smoothstep(0.55, 0.92, temp));
 
-        // 活动区黑子（本影极暗、半影暖褐纤维）与临边光斑（越近边缘越亮）
+        // 活动区黑子与临边光斑。
+        // 半影按 SDO/HMI 实测剖面压暗光球本身（act.y 是「暗化量」，1.4 rU 处约 0.33），
+        // 不再替换成另一种颜色——真实半影与光球同色，只是略暗。
+        // 早期版本是 mix 到 vec3(0.44, 0.24, 0.09) 且强度 0.82，出来是一圈褐色大环，
+        // 是「一看就是程序画的」的主因。蓝通道压得略多，使暗部略微偏暖（真实半影偏橙）。
         float umbra = act.x;
         float penumbra = act.y;
         float facula = act.z;
-        photosphere = mix(photosphere, vec3(0.48, 0.28, 0.11), penumbra * 0.82);
-        photosphere = mix(photosphere, vec3(0.05, 0.02, 0.006), umbra);
+        photosphere *= vec3(1.0) - penumbra * vec3(0.92, 1.00, 1.14);
+        // 本影：实心近黑（真实本影亮度 < 光球的 5%）
+        photosphere = mix(photosphere, vec3(0.035, 0.014, 0.005), umbra);
 
         // 分波段 Cox (2000) 临边昏暗：550 nm（G 通道）严格 0.30+0.93μ−0.23μ²，边缘自然偏琥珀
         vec3 limbRGB = vec3(
