@@ -227,9 +227,22 @@ const buildRealFrag = (L) => {
       // 始终以同一组圆盘边缘卷积 PSF 为基准（uVis==1 时不切核宽，绝不会瞬间暴涨）
       float dLimb = max(0.0, r - uDiscPx);
       float psfHdr;
-      // 广角散射仅在深度食（uVis < 0.65）时才渐移向钻石环亮缘，
-      // 偏食初段保持与真实日心对齐，防止太阳自身光晕错位漂移
-      vec2 flareOrigin = uVisCenter * smoothstep(0.65, 0.05, uVis);
+      // 广角散射与星芒焦点在遮挡推进至 ~80%（uVis <= 0.20）时锁定在露出的太阳微点（uVisCenter）上，
+      // 保证 80% 以后星芒刚显现时焦点就已对准露出日面
+      vec2 flareOrigin = uVisCenter * smoothstep(0.55, 0.18, uVis);
+      // 遮挡分段曲线（80% 遮挡即 uVis=0.20 为分界）：
+      // - 80% 之前：光晕幅度与半径缓慢缩小；
+      // - 80% 之后：光晕尺寸与散射幅度随遮挡继续增大急剧收拢，凸出核心日体与钻石星芒，
+      //   并在全食闭合前保留一缕紧贴日点的微弱暖晕下限（0.018），不在极限边缘彻底归零（仅在 uVis→0 闭合时熄灭）。
+      float resolvedMask = smoothstep(0.4, 1.5, uDiscPx);
+      float pre80Amp = mix(0.58, 1.0, smoothstep(0.18, 1.0, uVis));
+      float post80Ramp = smoothstep(0.0, 0.23, uVis);
+      float post80Amp = mix(0.018, 1.0, pow(post80Ramp, 1.35));
+      float wingScaleResolved = pre80Amp * post80Amp;
+      float wingScale = mix(uVis, wingScaleResolved, resolvedMask);
+      float pre80Size = mix(0.75, 1.0, smoothstep(0.18, 1.0, uVis));
+      float post80Size = mix(0.24, 1.0, post80Ramp);
+      float haloSize = mix(1.0, pre80Size * post80Size, resolvedMask);
 
       if (uOccCount < 0.5) {
         psfHdr = uSurfAmp * ${f(L.psf.gain)} * moffat(dLimb, ${f(L.psf.radiusPx)}, ${f(L.psf.beta)});
@@ -266,16 +279,16 @@ const buildRealFrag = (L) => {
         }
 
         // 到「真正露出日面」的精确距离与透明感防护：
-        // - 露出日面本体（dSunPx <= 0 且 dOccMin >= 0）：可分辨日面保持 1.0 面亮度；
-        //   次像素日面（海王星/天王星视角）按露出比例 uVis 缩放，避免小月牙外侧亮斑不足而内侧溢光反超。
-        // - 行星暗面内侧（dOccMin < 0）：严格只保留局部光学溢光，随深入行星距离快速衰减
-        //   （inFade）并受极限遮挡因子 occVis 约束，确保行星轮廓内部发光永远小于未遮挡一侧。
+        // - 露出核心（dSunPx <= 0 且 dOccMin >= 0）始终维持高过曝纯白太阳本体；
+        // - 外围散射半径 psfA 与幅度 wingScale 遵循 80% 分界曲线：80% 前缓降、80% 后急剧收拢贴紧最后一点太阳。
+        float beadCore = mix(uVis, clamp(uVis * 30.0, 0.0, 1.0), resolvedMask);
+        float psfA = mix(0.26, ${f(L.psf.radiusPx)}, post80Size);
         float dBleed = length(vec2(max(0.0, dSunPx), max(0.0, -dOccMin)));
-        float psfExact = uSurfAmp * ${f(L.psf.gain)} * moffat(dBleed, ${f(L.psf.radiusPx)}, ${f(L.psf.beta)});
+        float psfExact = uSurfAmp * ${f(L.psf.gain)} * moffat(dBleed, psfA, ${f(L.psf.beta)});
 
         float outerAtten = 1.0;
         if (uSampleCount >= 0.5 && dSunPx > 0.0 && dOccMin >= 0.0) {
-          float aProx = max(1.8, uDiscPx * 0.45);
+          float aProx = max(1.5, uDiscPx * 0.40);
           float sumExp = 0.0, sumTot = 0.0;
           for (int i = 0; i < ${MAX_SAMPLES}; i++) {
             if (float(i) >= uSampleCount) break;
@@ -285,35 +298,36 @@ const buildRealFrag = (L) => {
             sumTot += s.w * k;
           }
           float sv = clamp(sumExp / max(sumTot, 1e-6), 0.0, 1.0);
-          outerAtten = mix(1.0, sv, smoothstep(0.0, 4.0, dSunPx));
+          float svLocal = mix(wingScale, sv * wingScale, smoothstep(0.0, 1.5, dSunPx));
+          outerAtten = mix(beadCore, min(beadCore, svLocal), smoothstep(0.0, 0.75, dSunPx));
         }
 
-        float resolvedMask = smoothstep(0.4, 1.5, uDiscPx);
-        float occVis = mix(uVis, min(1.0, uVis * 4.0), smoothstep(0.5, 6.0, uDiscPx));
-        float inFade = exp(max(dOccMin, -24.0) * mix(0.95, 0.42, smoothstep(0.5, 8.0, uDiscPx)));
+        float inFade = exp(max(dOccMin, -24.0) * mix(1.45, 1.05, smoothstep(0.5, 8.0, uDiscPx)));
 
         float sideScale;
         if (dOccMin < 0.0) {
-          sideScale = occVis * inFade;
+          sideScale = wingScale * inFade;
         } else if (dSunPx <= 0.0) {
-          sideScale = mix(uVis, 1.0, resolvedMask);
+          sideScale = beadCore;
         } else {
-          sideScale = outerAtten * mix(uVis, 1.0, resolvedMask);
+          sideScale = outerAtten;
         }
         psfHdr = psfExact * sideScale;
       }
 
-      // 广角散射（内晕 / 外晕 / 星芒）：随 uVis 整体平滑缩放，中心保持贴合日面
+      // 广角散射（内晕 / 外晕 / 星芒）：80% 遮挡前缓慢收缩、80% 后急剧收紧尺寸与幅度，最后仍保留一缕微弱紧贴光晕并凸显星芒
       vec2 pRel = vPx - flareOrigin;
       float rRel = length(pRel);
-      float discEff = uDiscPx;
+      float discEff = uDiscPx * mix(0.10, 1.0, haloSize);
       float dWide = max(0.0, rRel - ${f(L.glow.disc)} * discEff);
-      float fluxVis = uAmp * uVis;
+      float fluxVis = uAmp * wingScale;
+      float glowRad = ${f(L.glow.radiusPx)} * haloSize;
+      float haloRad = ${f(L.halo.radiusPx)} * mix(0.28, 1.0, haloSize);
 
-      float g = fluxVis * (${f(L.glow.gain)} * moffat(dWide, ${f(L.glow.radiusPx)}, ${f(L.glow.beta)}));
+      float g = fluxVis * (${f(L.glow.gain)} * moffat(dWide, glowRad, ${f(L.glow.beta)}));
       float h = fluxVis * (
-        ${f(L.halo.gain)} * moffat(dWide, ${f(L.halo.radiusPx)}, ${f(L.halo.beta)})
-        + ${f(L.veil.gain)} * moffat(rRel, ${f(L.veil.radiusPx)}, ${f(L.veil.beta)})
+        ${f(L.halo.gain)} * moffat(dWide, haloRad, ${f(L.halo.beta)})
+        + ${f(L.veil.gain)} * moffat(rRel, ${f(L.veil.radiusPx)} * mix(0.32, 1.0, haloSize), ${f(L.veil.beta)})
       );
 
       float wMin = ${f(S.minPx)} / uPx;
@@ -321,28 +335,32 @@ const buildRealFrag = (L) => {
       float rot = 0.06 * sin(uTime * 0.28);
       float cr = cos(rot), sr = sin(rot);
       vec2 pRot = vec2(cr * pRel.x - sr * pRel.y, sr * pRel.x + cr * pRel.y);
-      float discWash = 1.0 / (1.0 + pow(uDiscPx / 18.0, 2.0));
+      // 80% 遮挡后随着等效光源 discEff 急剧收拢，洗白抑制释放，凸显聚焦于露出太阳微点的钻石星芒
+      float discWash = 1.0 / (1.0 + pow(discEff / 18.0, 2.0));
       float spScale = pow(clamp(uScale, 0.5, 1.4), 1.5);
-      float spW = ${f(S.widthPx)} * mix(0.72, 1.05, clamp(spScale, 0.45, 1.3));
+      float spLenScale = spScale * mix(0.58, 1.0, post80Ramp);
+      float spW = ${f(S.widthPx)} * mix(0.72, 1.05, clamp(spScale, 0.45, 1.3)) * mix(0.70, 1.0, post80Ramp);
       float sp = 0.0;
       ${mains.length ? /* glsl */ `
       sp += (
-${mains.map((m) => `        ${f(m.gain)} * (0.82 + 0.18 * sin(uTime * 1.7 + ${f(m.phase)} - rRel * 0.06)) * ray1(vec2(${f(m.cos)} * pRot.x + ${f(m.sin)} * pRot.y, ${f(m.cos)} * pRot.y - ${f(m.sin)} * pRot.x), ${f(m.length)} * spScale * (0.94 + 0.06 * sin(uTime * 1.1 + ${f(m.phase)})) + discEff * 0.40, spW, wMin)`).join(" +\n")}
+${mains.map((m) => `        ${f(m.gain)} * (0.82 + 0.18 * sin(uTime * 1.7 + ${f(m.phase)} - rRel * 0.06)) * ray1(vec2(${f(m.cos)} * pRot.x + ${f(m.sin)} * pRot.y, ${f(m.cos)} * pRot.y - ${f(m.sin)} * pRot.x), ${f(m.length)} * spLenScale * (0.94 + 0.06 * sin(uTime * 1.1 + ${f(m.phase)})) + discEff * 0.40, spW, wMin)`).join(" +\n")}
       );` : ""}
       ${shorts.length ? /* glsl */ `
       sp += (
-${shorts.map((k) => `        ${f(k.gain)} * (0.78 + 0.22 * sin(uTime * 2.3 + ${f(k.phase)} - rRel * 0.09)) * spike1(vec2(${f(k.cos)} * pRot.x + ${f(k.sin)} * pRot.y, ${f(k.cos)} * pRot.y - ${f(k.sin)} * pRot.x), ${f(k.length)} * spScale * (0.90 + 0.10 * cos(uTime * 1.4 + ${f(k.phase)})) + discEff * 0.28, spW, wMin)`).join(" +\n")}
+${shorts.map((k) => `        ${f(k.gain)} * (0.78 + 0.22 * sin(uTime * 2.3 + ${f(k.phase)} - rRel * 0.09)) * spike1(vec2(${f(k.cos)} * pRot.x + ${f(k.sin)} * pRot.y, ${f(k.cos)} * pRot.y - ${f(k.sin)} * pRot.x), ${f(k.length)} * spLenScale * (0.90 + 0.10 * cos(uTime * 1.4 + ${f(k.phase)})) + discEff * 0.28, spW, wMin)`).join(" +\n")}
       );` : ""}
       sp *= discWash;
 
       // 写实衍射星芒：遵循真实 1/d² 光通量的同时，在木星及更远外太阳系（uAmp < 1）
-      // 作为点源保留克制而清晰的单调微芒，让缩小为针尖的太阳在全景中仍一眼可辨
-      float spAmp = (uAmp >= 1.0
-        ? pow(uAmp, 0.35)
-        : mix(0.42, 1.0, pow(uAmp, 0.25))) * uVis;
+      // 作为点源保留克制而清晰的单调微芒；遮挡超过 80%（uVis < 0.20）后随着光晕急剧收缩，星芒同步抬升聚焦于最后露出的太阳本体
+      float distAmp = uAmp >= 1.0 ? pow(uAmp, 0.35) : mix(0.42, 1.0, pow(uAmp, 0.25));
+      float diamondBoost = smoothstep(0.0, 0.010, uVis) * (1.0 - smoothstep(0.06, 0.22, uVis));
+      float resolvedVis = mix(uVis, pow(uVis, 0.85), resolvedMask) + 3.0 * diamondBoost * resolvedMask;
+      float spAmp = distAmp * resolvedVis;
       vec3 hdr = vec3(psfHdr) + ${v3(L.warmLin)} * (g + spAmp * sp) + ${v3(L.amberLin)} * h;
       vec3 tone = vec3(1.0) - exp(-max(hdr, 0.0));
-      float visFade = smoothstep(0.0, 0.025, uVis);
+      // 仅在全食彻底闭合（uVis -> 0）的最终极窄区间熄灭；只要尚有一点日面露出，光晕与星芒便保留微弱余韵不归零
+      float visFade = smoothstep(0.0, mix(0.0025, 0.0004, resolvedMask), uVis);
       col = pow(tone, vec3(1.0 / 2.2)) * (uWeight * visFade);
     }
 

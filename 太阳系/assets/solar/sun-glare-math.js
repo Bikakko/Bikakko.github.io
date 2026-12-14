@@ -320,7 +320,10 @@ export function computeSolarExposure(discPx, occList, vis, outSamples, maxSample
   const anaCx = nx * rMid;
   const anaCy = ny * rMid;
 
-  const diaMix = sumW > 1e-6 ? (1 - smoothstep01(sumW / 5.0)) : 1;
+  const diaMix = Math.max(
+    sumW > 1e-6 ? (1 - smoothstep01(sumW / 7.0)) : 1,
+    1 - smoothstep01(vis / 0.20),
+  );
   const nFixed = Math.min(FIB_COUNT, maxSamples - (maxSamples > FIB_COUNT ? 1 : 0));
 
   result.cx = rawCx * (1 - diaMix) + anaCx * diaMix;
