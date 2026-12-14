@@ -4,8 +4,8 @@ import {
   solveKepler, orbitalPointAtE, orbitalPosition, elementsAt,
   barycenterCorrectedPosition,
 } from "../assets/solar/orbit-math.js";
-import { MOON_CFG, PLANETS } from "../assets/solar/bodies.js";
-import { makeOrbitLine } from "../assets/solar/space.js";
+import { MOON_CFG, PLANETS, SUN_CFG } from "../assets/solar/bodies.js";
+import { makeOrbitLine, orbitVisibleForFocus } from "../assets/solar/space.js";
 
 const TAU = Math.PI * 2;
 const AU_UNIT = 10.06;
@@ -203,5 +203,15 @@ test("solveKepler 在夹取上限 e=0.9 仍收敛（极端 ?t= 历元）", () =>
     const m = ((M % TAU) + TAU) % TAU;
     assert.ok(Number.isFinite(E), `M=${M} 非有限`);
     assert.ok(close(E - 0.9 * Math.sin(E), m, 1e-9), `M=${M} 残差过大`);
+  }
+});
+
+test("聚焦时仅保留当前聚焦行星轨道，聚焦太阳/月球或其它行星时隐藏其余轨道", () => {
+  for (const p of PLANETS) assert.ok(orbitVisibleForFocus(p, null), "未聚焦时全部轨道可见");
+  const jup = PLANETS.find(p => p.name === "木星");
+  for (const p of PLANETS) {
+    assert.equal(orbitVisibleForFocus(p, jup), p === jup);
+    assert.equal(orbitVisibleForFocus(p, SUN_CFG), false);
+    assert.equal(orbitVisibleForFocus(p, MOON_CFG), false);
   }
 });

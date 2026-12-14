@@ -157,8 +157,10 @@ function animate() {
   updatePlanets(planets, simTime);
   updateSun(sunRecord, simTime);
   rig.updateCamera(dt);
-  // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角
-  space.updateOrbits(camera, innerHeight);
+  const focus = rig.getFocusTarget();
+  // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角；
+  // 聚焦天体时隐藏其余天体轨道
+  space.updateOrbits(camera, innerHeight, focus ? focus.cfg : null);
   // 环的光度学/阴影几何量必须在相机就位之后换算（要用本帧相机位置）
   for (const p of planets) updateRingShading(p, camera);
 
@@ -206,7 +208,6 @@ function animate() {
   sunDot.material.opacity *= 1 - glare.weight;
 
   // 太阳系质心标记：仅聚焦太阳时显示（纯展示，不进聚焦列表）
-  const focus = rig.getFocusTarget();
   const baryR = baryView.update(simTime, focus ? focus.cfg : null);
   if (focus && focus.cfg === SUN_CFG) {
     hud.setBaryOffset(`${baryR.toFixed(2)} R☉ · ${baryR < 1 ? "日面内" : "日面外"}`);

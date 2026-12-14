@@ -636,6 +636,10 @@ const ORBIT_NEAR_CAP = 16384;
 // 自适应折线在屏幕上的目标段长（像素）。段长越小越圆滑，顶点也越多。
 const ORBIT_TARGET_PX = 2.5;
 
+export function orbitVisibleForFocus(orbitCfg, focusCfg) {
+  return !focusCfg || orbitCfg === focusCfg;
+}
+
 function makeNearOrbitLine() {
   const geo = new THREE.BufferGeometry();
   const attr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP * 3), 3);
@@ -855,12 +859,18 @@ export function createSpace(scene, renderer) {
 
   // 每帧在相机就位之后调用：哪条轨道离相机近到固定折线会露出折角，
   // 就把它换成自适应细分 + 相机相对坐标的折线，其余轨道沿用远景折线。
+  // 聚焦某个天体时隐藏其余天体的轨道；退出聚焦时无论远近都恢复远景轨道可见性。
   const orbitIdx = new Float64Array(ORBIT_NEAR_CAP);
-  function updateOrbits(camera, viewportH) {
+  function updateOrbits(camera, viewportH, focusCfg = null) {
     const fPx = (viewportH / 2) / Math.tan(camera.fov * Math.PI / 360);
     const kappa = ORBIT_TARGET_PX / fPx;
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (const p of planets) {
+      if (!orbitVisibleForFocus(p.cfg, focusCfg)) {
+        p.orbitNear.visible = false;
+        p.orbitLine.visible = false;
+        continue;
+      }
       const tbl = p.orbitTable;
       const near = coarseThreshold(tbl, fPx, ORBIT_TARGET_PX);
       if (nearestOnOrbit(tbl, cx, cy, cz).dist < near) {
@@ -874,7 +884,7 @@ export function createSpace(scene, renderer) {
         p.orbitNear.position.copy(camera.position);
         p.orbitNear.visible = true;
         p.orbitLine.visible = false;
-      } else if (p.orbitNear.visible) {
+      } else {
         p.orbitNear.visible = false;
         p.orbitLine.visible = true;
       }

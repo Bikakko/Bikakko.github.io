@@ -1,8 +1,11 @@
 /* ============================================================
    太阳系 · Solar · 行星标签
    3D 位置投影到屏幕，固定在星球正下方，不做任何布局避让。
-   除月球与地球标签重叠时的避让外，标签一律不隐藏：屏幕外或相机背后的
-   天体，标签按其方位钉到视口边缘，拉近后依然常驻可见。
+   - 未聚焦（全景）：除月球与地球标签重叠或离屏时的避让外，标签常驻可见
+     （屏外/相机背后的天体按方位钉到视口边缘）。
+   - 聚焦某个天体时：隐藏其余天体标签；鼠标悬停在其它天体的泛光点/球面
+     （或已显出的标签本身）时显示其标签。
+   - 地月联动特例：聚焦地球时始终显示月球标签；聚焦月球时始终显示地球标签。
    ============================================================ */
 import * as THREE from "three";
 import { MOON_CFG, SUN_CFG } from "./bodies.js";
@@ -36,15 +39,27 @@ export function createLabels({ space, rig, camera }) {
     return el;
   }
 
+  let hoverX = NaN;
+  let hoverY = NaN;
+  let hoverLabelRec = null;
+
   // 预分配记录，逐帧只写字段，避免每帧创建对象与数组
   const records = [];
   const addRecord = (cfg, group, html, title) => {
-    records.push({
-      el: makeLabel(cfg, group, html, title),
+    const el = makeLabel(cfg, group, html, title);
+    const rec = {
+      el,
       p: { cfg, group },
       inFront: false, z: 1, ndcX: 0, ndcY: 0, sx: 0, sy: 0, worldDist: 0, rPx: 0,
       lastX: NaN, lastY: NaN, shown: false,
+    };
+    el.addEventListener("pointerenter", () => {
+      if (rec.shown) hoverLabelRec = rec;
     });
+    el.addEventListener("pointerleave", () => {
+      if (hoverLabelRec === rec) hoverLabelRec = null;
+    });
+    records.push(rec);
   };
   for (const p of planets) {
     addRecord(p.cfg, p.group, `${p.cfg.name}<em>${p.cfg.aAU.toFixed(2)} AU</em>`, `聚焦到${p.cfg.name}`);
@@ -78,13 +93,27 @@ export function createLabels({ space, rig, camera }) {
   }
   measureHandles();
   const markHandlesDirty = () => { handlesDirty = true; };
-  addEventListener("resize", markHandlesDirty);
+  const clearHover = () => { hoverX = NaN; hoverY = NaN; hoverLabelRec = null; };
+  if (typeof addEventListener === "function") {
+    addEventListener("resize", markHandlesDirty);
+    addEventListener("blur", clearHover);
+    // 仅追踪鼠标/笔悬停坐标，拖动旋转视角期间清空悬停，避免视野掠过星点时标签乱闪
+    addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") return;
+      if (e.buttons) { clearHover(); return; }
+      hoverX = e.clientX;
+      hoverY = e.clientY;
+    }, { passive: true });
+  }
   // 按钮回调会 stopPropagation，在捕获阶段标脏即可；真正重测推迟到下一次 updateLabels()
   // （此时事件派发与 .open/.on 类切换已完成）
-  document.addEventListener("click", markHandlesDirty, true);
-  document.addEventListener("keydown", (e) => {
-    if (e.code === "KeyL" || e.key === "Enter" || e.key === " ") markHandlesDirty();
-  }, true);
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", markHandlesDirty, true);
+    document.addEventListener("mouseleave", clearHover);
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "KeyL" || e.key === "Enter" || e.key === " ") markHandlesDirty();
+    }, true);
+  }
 
   // 标签宽约 150px（「海王星 30.07 AU」最宽），按一半算横向占用；高约 22px
   const LABEL_HALF_W = 78;
@@ -107,7 +136,15 @@ export function createLabels({ space, rig, camera }) {
     const halfW = innerWidth / 2, halfH = innerHeight / 2;
     const tanHalf = Math.tan(camera.fov * Math.PI / 360);
 
-    /* 第一遍：所有天体的屏幕数据（用于可见性判断、定位与月球避让） */
+    /* 第一遍：所有天体的屏幕数据（用于可见性判断、定位、月球避让与泛光点悬停命中） */
+    const focus = rig.getFocusTarget ? rig.getFocusTarget() : null;
+    const focusCfg = focus ? focus.cfg : null;
+    const focusRec = focusCfg ? records.find(r => r.p.cfg === focusCfg) || null : null;
+
+    const labelLocked = Boolean(hoverLabelRec && hoverLabelRec.shown);
+    let hoveredRec = labelLocked ? hoverLabelRec : null;
+    let bestHoverD = Infinity;
+    let bestHoverDist = Infinity;
     for (const r of records) {
       r.p.group.getWorldPosition(projV);
       // 先取世界距离再投影；卫星的 group 有父级变换，不能用 group.position
@@ -122,21 +159,48 @@ export function createLabels({ space, rig, camera }) {
       r.rPx = (r.p.cfg.radius / (Math.max(r.worldDist, 1e-9) * tanHalf)) * halfH;
     }
 
+    if (!labelLocked && Number.isFinite(hoverX) && Number.isFinite(hoverY)) {
+      const occludedByFocus = (r) => focusRec && r !== focusRec && focusRec.inFront
+        && r.worldDist > focusRec.worldDist
+        && Math.hypot(focusRec.sx - hoverX, focusRec.sy - hoverY) <= focusRec.rPx;
+
+      for (const r of records) {
+        if (r === focusRec) continue;   // 已聚焦天体自身始终可见，不参与悬停竞选以免抢占前景凌日天体
+        const inView = r.inFront && r.z < 1 && Math.abs(r.ndcX) < 1 && Math.abs(r.ndcY) < 1;
+        if (!inView || occludedByFocus(r)) continue;
+        const hitR = Math.max(r.rPx + 4, r.p.cfg === SUN_CFG ? 16 : 12);
+        const d = Math.hypot(r.sx - hoverX, r.sy - hoverY);
+        if (d <= hitR && (d < bestHoverD - 2 || (Math.abs(d - bestHoverD) <= 2 && r.worldDist < bestHoverDist))) {
+          bestHoverD = d;
+          bestHoverDist = r.worldDist;
+          hoveredRec = r;
+        }
+      }
+    }
+
+    if (hoverLabelRec && hoveredRec !== hoverLabelRec) hoverLabelRec = null;
+
     /* 第二遍：可见性 + 固定位置 */
     for (const r of records) {
-      // 除月球外标签一律不隐藏。屏内贴在星球正下方；屏幕外或相机背后的
-      // 天体把标签按方位钉到视口边缘，仍常驻可见。
-      let visible = true;
-
-      // 唯一的例外：月球只在该天体本身在屏内、且与地球标签分开时显示；
-      // 否则隐藏（月球可以隐藏，也不该被钉到远离地球的屏幕边缘）
-      if (r.p.cfg === MOON_CFG && earthRec) {
-        const mOn = r.inFront && r.z < 1
-          && Math.abs(r.ndcX) < 1 && Math.abs(r.ndcY) < 1;
-        const eOn = earthRec.inFront && earthRec.z < 1
-          && Math.abs(earthRec.ndcX) < 1 && Math.abs(earthRec.ndcY) < 1;
-        if (!mOn || (eOn && Math.hypot(r.sx - earthRec.sx, r.sy - earthRec.sy) < 24)) {
-          visible = false;
+      let visible;
+      if (focusCfg) {
+        // 聚焦某天体时：仅保留被聚焦体本身；地球↔月球互保常驻；其余仅悬停泛光点/标签时显出
+        const isSelf = r.p.cfg === focusCfg;
+        const isEarthMoonPair =
+          (focusCfg.name === "地球" && r.p.cfg === MOON_CFG) ||
+          (focusCfg === MOON_CFG && r.p.cfg.name === "地球");
+        visible = isSelf || isEarthMoonPair || r === hoveredRec;
+      } else {
+        // 全景未聚焦：除月球与地球标签重叠或离屏时的避让外，其余标签常驻可见
+        visible = true;
+        if (r.p.cfg === MOON_CFG && earthRec) {
+          const mOn = r.inFront && r.z < 1
+            && Math.abs(r.ndcX) < 1 && Math.abs(r.ndcY) < 1;
+          const eOn = earthRec.inFront && earthRec.z < 1
+            && Math.abs(earthRec.ndcX) < 1 && Math.abs(earthRec.ndcY) < 1;
+          if (!mOn || (eOn && Math.hypot(r.sx - earthRec.sx, r.sy - earthRec.sy) < 24)) {
+            visible = false;
+          }
         }
       }
 
