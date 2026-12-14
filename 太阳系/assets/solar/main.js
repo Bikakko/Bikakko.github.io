@@ -14,6 +14,7 @@ import { updateRingShading } from "./ring-shading.js";
 import { updateEarthMoonEclipses } from "./eclipse-shading.js";
 import { updateMinDot } from "./dots.js";
 import { updateSunGlare } from "./sun-glare.js";
+import { sunVisibility } from "./sun-glare-math.js";
 import { createHud } from "./hud.js";
 import { createCameraRig } from "./camera.js";
 import { createLabels } from "./labels.js";
@@ -72,7 +73,7 @@ const space = createSpace(scene, renderer);
 // 光速视觉层必须在 renderer.compile 之前加入场景，着色器才会预编译
 const lightView = createLightView(scene, camera);
 const {
-  stars, sunUniforms, sunRecord, coronas, sunDot, sunGlare,
+  stars, sunUniforms, sunMesh, sunRecord, coronas, sunDot, sunGlare,
   planets, moonMesh, moonDot,
 } = space;
 
@@ -185,6 +186,12 @@ function animate() {
   const glare = updateSunGlare(
     sunGlare, camera, innerWidth, innerHeight, ORIGIN, SUN_CFG.radius, occluders,
     renderer.getPixelRatio(), t);
+
+  // 太阳被近景大行星完全遮挡时（含网格弦高余量），直接跳过 96×64 太阳球体与噪声片元绘制
+  if (sunMesh) {
+    sunMesh.visible = !(glare.inFront && glare.vis === 0
+      && sunVisibility(camera.position, ORIGIN, SUN_CFG.radius * 1.004, occluders, 0) === 0);
+  }
 
   // 3) 距离驱动的视觉层
   sunUniforms.uTime.value = t;

@@ -11,6 +11,7 @@ import {
   ECLIPSE_GLSL,
   makeEclipseUniforms,
   evalEarthMoonEclipse,
+  updateEarthMoonEclipses,
 } from "../assets/solar/eclipse-shading.js";
 import { makePlanetMaterial } from "../assets/solar/shaders.js";
 
@@ -346,9 +347,116 @@ test("回归：日食地球夜半球反日点与月食月球背光面不产生�
   assert.equal(lunarBackside.sunVis, 1);
   assert.equal(lunarBackside.inUmbra, false);
 
-  // GLSL 片元着色器校验：包含背面地平裁切与日照权重 eclLitWeight 乘数
+  // GLSL 片元着色器校验：包含背面地平裁切、日照权重 eclLitWeight 与背阳夜半球早退
   assert.match(ECLIPSE_GLSL, /dot\(nOut \/ lenN, toSun \/ dS\) <= -0\.24/);
+  assert.match(ECLIPSE_GLSL, /uEclActive < 0\.5/);
   const mat = makePlanetMaterial(EARTH_CFG);
   assert.match(mat.fragmentShader, /float eclLitWeight = smoothstep\(0\.0, 0\.12, diff\);/);
   assert.match(mat.fragmentShader, /vec3 ambient = col \* ambTint \* ambientAmt;/);
+  assert.match(mat.fragmentShader, /diff > 0\.0 \? evalEclipse\(vPosWRel\) : vec4\(1\.0, 0\.0, 0\.0, 0\.0\)/);
+});
+
+test("性能优化：非食季历元 uEclActive 自动关闭，真食季（2026-03-03 / 2026-08-12）自动开启", () => {
+  const mkRec = (cfg, groupPos, meshPos = v3(0, 0, 0)) => {
+    const group = new THREE.Group();
+    group.position.copy(groupPos);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), makePlanetMaterial(cfg));
+    mesh.position.copy(meshPos);
+    group.add(mesh);
+    return { cfg, group, mesh, pose: {} };
+  };
+
+  // 非食季（2026-12-14 弦月附近，地月日夹角远超 ~5.1°）
+  const off = earthAndMoonAt(Date.UTC(2026, 11, 14, 12, 0, 0));
+  const eOff = mkRec(EARTH_CFG, off.earthPos);
+  const mOff = mkRec(MOON_CFG, v3(0, 0, 0), off.moonRelEarth);
+  eOff.group.add(mOff.mesh);
+  updateEarthMoonEclipses(eOff, mOff);
+  assert.equal(eOff.mesh.material.uniforms.uEclActive.value, 0);
+  assert.equal(mOff.mesh.material.uniforms.uEclActive.value, 0);
+
+  // 真月食（2026-03-03T11:33:37Z）：月球 uEclActive === 1，地球 === 0
+  const lun = earthAndMoonAt(Date.UTC(2026, 2, 3, 11, 33, 37));
+  const eLun = mkRec(EARTH_CFG, lun.earthPos);
+  const mLun = mkRec(MOON_CFG, v3(0, 0, 0), lun.moonRelEarth);
+  eLun.group.add(mLun.mesh);
+  updateEarthMoonEclipses(eLun, mLun);
+  assert.equal(eLun.mesh.material.uniforms.uEclActive.value, 0);
+  assert.equal(mLun.mesh.material.uniforms.uEclActive.value, 1);
+
+  // 真日食（2026-08-12T17:47:06Z）：地球 uEclActive === 1，月球 === 0
+  const sol = earthAndMoonAt(Date.UTC(2026, 7, 12, 17, 47, 6));
+  const eSol = mkRec(EARTH_CFG, sol.earthPos);
+  const mSol = mkRec(MOON_CFG, v3(0, 0, 0), sol.moonRelEarth);
+  eSol.group.add(mSol.mesh);
+  updateEarthMoonEclipses(eSol, mSol);
+  assert.equal(eSol.mesh.material.uniforms.uEclActive.value, 1);
+  assert.equal(mSol.mesh.material.uniforms.uEclActive.value, 0);
+});
+
+test("整年（2026 年逐 2 小时）扫描：任何真实食时刻 uEclActive 均必为 1 且非食季正确关闭", () => {
+  const sunR = kmToUnit(SUN_CFG.radiusKm);
+  const moonR = kmToUnit(MOON_CFG.radiusKm);
+  const earthEqR = kmToUnit(EARTH_CFG.shape.equatorialKm);
+  const earthPolarRatio = EARTH_CFG.shape.polarKm / EARTH_CFG.shape.equatorialKm;
+
+  const group = new THREE.Group();
+  const earthMesh = new THREE.Mesh(new THREE.BufferGeometry(), makePlanetMaterial(EARTH_CFG));
+  const moonMesh = new THREE.Mesh(new THREE.BufferGeometry(), makePlanetMaterial(MOON_CFG));
+  group.add(earthMesh, moonMesh);
+  const eRec = { cfg: EARTH_CFG, group, mesh: earthMesh, pose: {} };
+  const mRec = { cfg: MOON_CFG, group, mesh: moonMesh, pose: {} };
+
+  const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const stepMs = 2 * 3600 * 1000;
+  const totalSteps = 365 * 12;
+  let earthActiveSteps = 0;
+  let moonActiveSteps = 0;
+
+  for (let i = 0; i < totalSteps; i++) {
+    const ms = t0 + i * stepMs;
+    const { earthPos, moonRelEarth, moonPos, earthPole } = earthAndMoonAt(ms);
+    group.position.copy(earthPos);
+    moonMesh.position.copy(moonRelEarth);
+    updateEarthMoonEclipses(eRec, mRec);
+
+    const eActive = earthMesh.material.uniforms.uEclActive.value;
+    const mActive = moonMesh.material.uniforms.uEclActive.value;
+    earthActiveSteps += eActive;
+    moonActiveSteps += mActive;
+
+    // 检查太阳直射点附近的日食与月心/南北极向边缘的月食：只要存在哪怕轻微半影，开关必须开启
+    const sunDirE = earthPos.clone().negate().normalize();
+    const moonRel = moonPos.clone().sub(earthPos);
+    const rayDir = moonRel.clone().sub(earthPos.clone().negate()).normalize();
+    const bVec = moonRel.clone().addScaledVector(rayDir, -moonRel.dot(rayDir));
+    if (bVec.length() < earthEqR * 0.999) {
+      const dz = Math.sqrt(earthEqR * earthEqR - bVec.lengthSq());
+      const hit = bVec.clone().addScaledVector(rayDir, -dz);
+      if (hit.dot(sunDirE) > 0) {
+        const res = evalEarthMoonEclipse({
+          pRel: hit, sunVec: earthPos.clone().negate(), occVec: moonRel, occPole: earthPole,
+          sunRadius: sunR, occEqRadius: moonR, occPolarRatio: 1, isMoon: false,
+        });
+        if (res.sunVis < 0.999) assert.equal(eActive, 1, `solar step ${i} missed by uEclActive`);
+      }
+    }
+
+    const sunVecM = moonPos.clone().negate();
+    const occVecM = earthPos.clone().sub(moonPos);
+    const north = moonPos.clone().cross(sunVecM.clone().normalize()).normalize();
+    for (const pRel of [v3(0, 0, 0), north.clone().multiplyScalar(moonR), north.clone().multiplyScalar(-moonR)]) {
+      const res = evalEarthMoonEclipse({
+        pRel, sunVec: sunVecM, occVec: occVecM, occPole: earthPole,
+        sunRadius: sunR, occEqRadius: earthEqR, occPolarRatio: earthPolarRatio, isMoon: true,
+      });
+      if (res.sunVis < 0.999) assert.equal(mActive, 1, `lunar step ${i} missed by uEclActive`);
+    }
+  }
+
+  // 全年应绝大多数时刻关闭（约 97%+ 跳过），同时真食季非零
+  assert.ok(earthActiveSteps > 0 && earthActiveSteps < totalSteps * 0.05,
+    `unexpected earthActiveSteps=${earthActiveSteps}/${totalSteps}`);
+  assert.ok(moonActiveSteps > 0 && moonActiveSteps < totalSteps * 0.05,
+    `unexpected moonActiveSteps=${moonActiveSteps}/${totalSteps}`);
 });

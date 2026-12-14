@@ -406,8 +406,8 @@ function buildSun(sunUniforms, sunGroup) {
       }
 
       void main() {
-        // 远景进入纯过曝白光阶段后表面细节已完全隐去，直接输出并跳过所有噪声与黑子循环
-        if (uGlareWeight >= 0.90) {
+        // 远景进入纯过曝白光阶段后表面细节已几乎完全隐去，直接输出并跳过所有噪声与黑子循环
+        if (uGlareWeight >= 0.86) {
           gl_FragColor = vec4(1.0, 0.97, 0.92, 1.0);
           ${LOGDEPTH_FRAG}
           return;
@@ -554,17 +554,21 @@ function buildCorona(radius, opacity, color, sunUniforms) {
       varying float vRadius;
       ${LOGDEPTH_PARS_FRAG}
       void main() {
+        // 日缘以外外圈与方形四角先做零成本剔除，再计算 atan/sin/cos/pow/exp
+        vec2 p = vUv - 0.5;
+        float dSq = dot(p, p) * 4.0;
+        if (dSq >= 1.0) discard;
         // 用真实透视视线与日心垂距算日面相对半径 rRatio（rRatio == 1.0 精确贴合太阳切线边缘）
         vec3 D = normalize(vView);
         vec3 perp = vCenter - D * dot(D, vCenter);
         float rRatio = length(perp) / max(vRadius, 1e-9);
         if (rRatio < 0.992) discard;
 
-        vec2 p = vUv - 0.5;
-        float d = length(p) * 2.0;
-        float limbMask = smoothstep(0.992, 1.015, rRatio);
         float maxRatio = 1.0 / max(uSunNorm, 1e-4);
         float rOut = clamp((rRatio - 1.0) / max(maxRatio - 1.0, 1e-4), 0.0, 1.0);
+        if (rOut >= 1.0) discard;
+        float d = sqrt(dSq);
+        float limbMask = smoothstep(0.992, 1.015, rRatio);
         // 近距放大视角时面片外沿按屏幕比例同步收缩，结合 d < 1 确保方形边界平滑消隐
         float edgeFade = smoothstep(1.0, 0.85, d);
         float ang = atan(p.y, p.x);

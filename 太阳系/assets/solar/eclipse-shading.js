@@ -36,6 +36,7 @@ export function makeEclipseUniforms(cfg, sunRadius, earthCfg, moonCfg) {
 
   return {
     uEclEnabled:  { value: enabled },
+    uEclActive:   { value: enabled },
     uEclSunVec:   { value: new THREE.Vector3(10, 0, 0) },
     uEclOccVec:   { value: new THREE.Vector3(0, 0, 1) },
     uEclOccPole:  { value: new THREE.Vector3(0, 1, 0) },
@@ -47,6 +48,7 @@ export function makeEclipseUniforms(cfg, sunRadius, earthCfg, moonCfg) {
 
 export const ECLIPSE_GLSL = /* glsl */ `
   uniform float uEclEnabled;
+  uniform float uEclActive;
   uniform vec3  uEclSunVec;
   uniform vec3  uEclOccVec;
   uniform vec3  uEclOccPole;
@@ -58,7 +60,7 @@ export const ECLIPSE_GLSL = /* glsl */ `
   // - sunVis ∈ [0,1]：从该表面点望向太阳未被遮挡的线性面积比例
   // - bloodRGB：月球进入地球本影时接收到的折射红光（显示空间增益前）
   vec4 evalEclipse(vec3 rawRel) {
-    if (uEclEnabled < 0.5) return vec4(1.0, 0.0, 0.0, 0.0);
+    if (uEclEnabled < 0.5 || uEclActive < 0.5) return vec4(1.0, 0.0, 0.0, 0.0);
 
     // 将表面偏移精确投影到光滑（扁）球面上，消除低分段网格弦高锯齿
     vec3 uRec = uEclRecPole;
@@ -232,6 +234,15 @@ export function updateEarthMoonEclipses(earthRecord, moonRecord) {
     eu.uEclOccVec.value.copy(_moonPos).sub(_earthPos);
     eu.uEclOccPole.value.copy(_moonPole);
     eu.uEclRecPole.value.copy(_earthPole);
+    if (eu.uEclActive) {
+      const sLen = eu.uEclSunVec.value.length();
+      const oLen = eu.uEclOccVec.value.length();
+      const cosAng = sLen > 0 && oLen > 0 && oLen < sLen
+        ? eu.uEclSunVec.value.dot(eu.uEclOccVec.value) / (sLen * oLen)
+        : -1;
+      // 约 5.1° 宽松半锥角外不可能发生任何日食，跳过全片元 evalEclipse 运算
+      eu.uEclActive.value = cosAng >= 0.996 ? 1 : 0;
+    }
   }
 
   const mu = moonRecord.mesh.material.uniforms;
@@ -240,5 +251,13 @@ export function updateEarthMoonEclipses(earthRecord, moonRecord) {
     mu.uEclOccVec.value.copy(_earthPos).sub(_moonPos);
     mu.uEclOccPole.value.copy(_earthPole);
     mu.uEclRecPole.value.copy(_moonPole);
+    if (mu.uEclActive) {
+      const sLen = mu.uEclSunVec.value.length();
+      const oLen = mu.uEclOccVec.value.length();
+      const cosAng = sLen > 0 && oLen > 0 && oLen < sLen
+        ? mu.uEclSunVec.value.dot(mu.uEclOccVec.value) / (sLen * oLen)
+        : -1;
+      mu.uEclActive.value = cosAng >= 0.996 ? 1 : 0;
+    }
   }
 }

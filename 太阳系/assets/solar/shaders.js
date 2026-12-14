@@ -296,8 +296,9 @@ export function makePlanetMaterial(cfg) {
         float u = clamp((rawNdl + wrap) / (1.0 + wrap), 0.0, 1.0);
         float softStart = smoothstep(0.0, mix(0.24, 0.36, atmo), u);
         float diff = softStart * pow(u, mix(0.76, 0.64, atmo));
-        float ringShadow = ringTransmittance(normalize(vPos) * uBodyR);
-        vec4 ecl = evalEclipse(vPosWRel);
+        // 背阳夜半球（diff == 0）无直射光也不受环影与日月食影影响，直接跳过求交计算（遮挡时背阳占 85%~100%）
+        float ringShadow = diff > 0.0 ? ringTransmittance(normalize(vPos) * uBodyR) : 1.0;
+        vec4 ecl = diff > 0.0 ? evalEclipse(vPosWRel) : vec4(1.0, 0.0, 0.0, 0.0);
         // 线性太阳遮挡面积经 sRGB 1/2.2 转换，确保外半影渐暗真实、本影边界陡峭；
         // 月食本影内以地球大气瑞利折射铜红光接管照明（血月）
         float eclSunDisp = pow(ecl.x, 0.4545);

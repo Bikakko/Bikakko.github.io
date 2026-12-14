@@ -8,6 +8,7 @@ import {
   circleOverlapArea, sunVisibility, projectOccluders, computeSolarExposure,
   GLARE_FULL_PX, GLARE_NONE_PX, GLARE_SCALE_MIN, GLARE_SCALE_MAX, GLARE_FLUX_MAX,
 } from "../assets/solar/sun-glare-math.js";
+import { makeSunGlare } from "../assets/solar/sun-glare.js";
 
 const close = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -377,4 +378,29 @@ test("扁球行星遮挡：极区按极半径露出、赤道按赤道半径遮�
     [{ ...polBody, pole: { x: 0, y: 0, z: -1 } }], 500,
   );
   assert.ok(poleOnProj[0].sApp > 0.97, `极轴对向相机时表观扁率应接近圆，实得 ${poleOnProj[0].sApp}`);
+});
+
+test("性能回归：眩光着色器具备解耦顶点裁剪、早退返回、PSF/采样循环下界早退与无分支宏星芒门控", () => {
+  const real = makeSunGlare("real");
+  const milestone = makeSunGlare("milestone");
+  assert.equal(real.children.length, 2);
+  assert.equal(milestone.children.length, 2);
+
+  // 解耦校验：两种外观各自的初始 uLayer0Px 均严格覆盖其 coreMinPx + coreSoftPx
+  assert.ok(real.userData.uniforms.uLayer0Px.value >= 1.85);
+  assert.ok(milestone.userData.uniforms.uLayer0Px.value >= 4.4);
+
+  const layer0Mat = real.children[0].material;
+  const layer1Mat = real.children[1].material;
+  assert.match(layer0Mat.vertexShader, /quadPx = uLayer < 0\.5 \? uLayer0Px : uSizePx/);
+  assert.match(layer1Mat.fragmentShader, /if \(rSq >= uSizePx \* uSizePx\) \{\s*gl_FragColor = vec4\(0\.0\);\s*return;/);
+  assert.match(layer1Mat.fragmentShader, /if \(psfBound > 3e-5\)/);
+  assert.match(layer1Mat.fragmentShader, /if \(psfExact \* outerUpper > 3e-5\)/);
+  assert.match(layer1Mat.fragmentShader, /if \(spCombinedAmp > 1e-5 && rRelSq < uGlareSpike\.w\)/);
+  assert.match(layer1Mat.fragmentShader, /if \(rRelSq < uShortReachSq\)/);
+  // 帧级预计算常量已移入 uniform，Layer 1 主体不再每像素算 rot/cos(rot) 或 80% 分界 smoothstep
+  const afterElse = layer1Mat.fragmentShader.split("if (uLayer < 0.5)")[1];
+  const layer1Branch = afterElse.split("} else {")[1];
+  assert.doesNotMatch(layer1Branch, /cos\(rot\)|smoothstep\(0\.18/);
+  assert.doesNotMatch(layer1Branch, /gl_FragDepth/);
 });
