@@ -6,6 +6,8 @@ import * as THREE from "three";
 import { WHITE_TEX } from "./textures.js";
 import { kmToUnit } from "./config.js";
 import { getRingTextures } from "./ring-texture.js";
+import { SUN_CFG, EARTH_CFG, MOON_CFG } from "./bodies.js";
+import { makeEclipseUniforms, ECLIPSE_GLSL } from "./eclipse-shading.js";
 
 /* ------------------------------------------------------------
    对数深度：与 three.js 内建材质使用同一编码。
@@ -113,6 +115,7 @@ export function makePlanetMaterial(cfg) {
       uAtmoWarm:  { value: atmo && atmo.warmColor ? srgb(atmo.warmColor) : (atmo ? srgb(atmo.color) : new THREE.Vector3(0, 0, 0)) },
       uAtmoRim:   { value: atmo ? atmo.rim : 0 },
       uAtmoPower: { value: atmo ? atmo.power : 5.0 },
+      ...makeEclipseUniforms(cfg, SUN_CFG.radius, EARTH_CFG, MOON_CFG),
     },
     vertexShader: /* glsl */ `
       uniform vec3 uNScale;
@@ -121,6 +124,7 @@ export function makePlanetMaterial(cfg) {
       varying vec3 vNormalW;
       varying vec3 vWorldPos;
       varying vec3 vViewPos;
+      varying vec3 vPosWRel;
       ${LOGDEPTH_PARS_VERT}
       void main() {
         vUv = uv;
@@ -129,6 +133,8 @@ export function makePlanetMaterial(cfg) {
         // mat3(modelMatrix)=R·S，给 n 预乘 (1,1/s²,1) 即 R·S·S⁻²·n = R·S⁻¹·n；
         // 直接 mat3(modelMatrix)*normal 会把缩放当旋转，扁行星的光照明暗界会错位
         vNormalW = normalize(mat3(modelMatrix) * (normal * uNScale));
+        // 相对本天体中心的世界偏移：只乘 mat3(modelMatrix) 避开 1 AU 平移相消，保住厘米级阴影精度
+        vPosWRel = mat3(modelMatrix) * position;
         // 世界坐标只用来求「指向太阳」的方向（normalize 一个大向量，无相消）
         vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
         // 投影必须走 modelViewMatrix：three 在 CPU 用 double 算好 V·M，平移分量
@@ -173,9 +179,11 @@ export function makePlanetMaterial(cfg) {
       varying vec3 vNormalW;
       varying vec3 vWorldPos;
       varying vec3 vViewPos;
+      varying vec3 vPosWRel;
 
       ${LOGDEPTH_PARS_FRAG}
       ${NOISE_GLSL}
+      ${ECLIPSE_GLSL}
 
       // 环投在本体上的阴影：表面点朝太阳方向与环面（物体空间 y=0）求交，
       // 交点落在环的内外缘之间时按 exp(−τ/μ0) 衰减直射光。
@@ -289,7 +297,12 @@ export function makePlanetMaterial(cfg) {
         float softStart = smoothstep(0.0, mix(0.24, 0.36, atmo), u);
         float diff = softStart * pow(u, mix(0.76, 0.64, atmo));
         float ringShadow = ringTransmittance(normalize(vPos) * uBodyR);
-        float lightAmt = diff * ringShadow;
+        vec4 ecl = evalEclipse(vPosWRel);
+        // 线性太阳遮挡面积经 sRGB 1/2.2 转换，确保外半影渐暗真实、本影边界陡峭；
+        // 月食本影内以地球大气瑞利折射铜红光接管照明（血月）
+        float eclSunDisp = pow(ecl.x, 0.4545);
+        float lightAmt = diff * ringShadow * eclSunDisp;
+        vec3 bloodLight = ecl.yzw * diff;
 
         // 晨昏带大气前向散射暖色调：只在大气天体的暮光过渡带柔和晕染日落橙/金调
         float twBand = smoothstep(-wrap, 0.02, rawNdl) * (1.0 - smoothstep(0.02, 0.26, rawNdl));
@@ -302,8 +315,14 @@ export function makePlanetMaterial(cfg) {
         float lightGain = uHasMap > 0.5 ? 0.92 : 1.75;
         float ambientAmt = uHasMap > 0.5 ? 0.08 : 0.30;
 
-        // 背光面留一点自发光，避免死黑
-        vec3 ambient = col * ambientAmt;
+        // 日食全食环境光仅在日照/晨昏区内柔和偏冷天穹散射（保持等亮度，绝不压低于夜半球底噪，
+        // 避免明暗交界线附近出现“先变黑再变亮”的反转暗带）；月球背阳面亦保持自然 1.0 环境光
+        float eclLitWeight = smoothstep(0.0, 0.12, diff);
+        float umbraDeep = (1.0 - eclSunDisp) * eclLitWeight;
+        vec3 ambTint = (uEclEnabled > 0.5 && uEclRadii.w < 0.5)
+          ? mix(vec3(1.0), vec3(0.88, 0.98, 1.16), umbraDeep)
+          : vec3(1.0);
+        vec3 ambient = col * ambTint * ambientAmt;
 
         // 边缘光（大气散射感）
         // 视线在视空间求：cameraPosition 与 vWorldPos 同为 10 量级，相减得到的
@@ -328,7 +347,7 @@ export function makePlanetMaterial(cfg) {
           }
         }
 
-        vec3 finalCol = col * twTint * (lightAmt * lightGain) + ambient + rim + backlitRim;
+        vec3 finalCol = col * (twTint * lightAmt + bloodLight) * lightGain + ambient + rim + backlitRim;
 
         gl_FragColor = vec4(finalCol, 1.0);
         ${LOGDEPTH_FRAG}

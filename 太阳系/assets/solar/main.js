@@ -11,6 +11,7 @@ import { SUN_CFG, MOON_CFG } from "./bodies.js";
 import { createSpace } from "./space.js";
 import { updatePlanets, updateSun } from "./body-system.js";
 import { updateRingShading } from "./ring-shading.js";
+import { updateEarthMoonEclipses } from "./eclipse-shading.js";
 import { updateMinDot } from "./dots.js";
 import { updateSunGlare } from "./sun-glare.js";
 import { createHud } from "./hud.js";
@@ -120,6 +121,8 @@ const ORIGIN = new THREE.Vector3(0, 0, 0);
 const tmpV = new THREE.Vector3();
 const tmpPole = new THREE.Vector3();
 // 太阳眩光的遮挡体：八颗行星（带扁率与实时极轴）+ 月球（球体）
+const earthRecord = planets.find(p => p.cfg.name === "地球") || null;
+const moonRecord = earthRecord ? (earthRecord.satellites.find(s => s.cfg.name === "月球") || null) : null;
 const occluders = planets.map((p) => {
   const shape = p.cfg.shape;
   return {
@@ -156,6 +159,7 @@ function animate() {
   //    否则快速推拉时光点淡入淡出与 uProx 会滞后整整一帧。
   updatePlanets(planets, simTime);
   updateSun(sunRecord, simTime);
+  updateEarthMoonEclipses(earthRecord, moonRecord);
   rig.updateCamera(dt);
   const focus = rig.getFocusTarget();
   // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角；
