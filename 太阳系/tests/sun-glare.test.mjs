@@ -100,6 +100,8 @@ test("光通量：1 AU 为 1，按 1/d² 衰减并封顶", () => {
   // 异常输入退回上限；极远处趋于 0 但仍为正
   for (const v of [0, -1, NaN, Infinity]) assert.equal(glareFlux(v), GLARE_FLUX_MAX);
   assert.ok(glareFlux(1e12) > 0 && glareFlux(1e12) < 1e-20);
+  // 外太阳系不再人工抬高 0.48 次幂：木星处严格 1/5.2²，海王星处严格 1/30²
+  assert.ok(close(glareFlux(AU_UNIT * 5.2), 1 / (5.2 * 5.2)));
 });
 
 test("面亮度饱和因子：1 AU 为 1，贴近饱和至 2，异常输入安全归零", () => {

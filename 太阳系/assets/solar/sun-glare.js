@@ -335,7 +335,11 @@ ${shorts.map((k) => `        ${f(k.gain)} * (0.78 + 0.22 * sin(uTime * 2.3 + ${f
       );` : ""}
       sp *= discWash;
 
-      float spAmp = (uAmp >= 1.0 ? pow(uAmp, 0.35) : pow(uAmp, 0.65)) * uVis;
+      // 写实衍射星芒：遵循真实 1/d² 光通量的同时，在木星及更远外太阳系（uAmp < 1）
+      // 作为点源保留克制而清晰的单调微芒，让缩小为针尖的太阳在全景中仍一眼可辨
+      float spAmp = (uAmp >= 1.0
+        ? pow(uAmp, 0.35)
+        : mix(0.42, 1.0, pow(uAmp, 0.25))) * uVis;
       vec3 hdr = vec3(psfHdr) + ${v3(L.warmLin)} * (g + spAmp * sp) + ${v3(L.amberLin)} * h;
       vec3 tone = vec3(1.0) - exp(-max(hdr, 0.0));
       float visFade = smoothstep(0.0, 0.025, uVis);
@@ -491,9 +495,9 @@ export function updateSunGlare(glare, camera, viewW, viewH, sunPos, sunRadius, b
   // 仅光度幅度走 1/d²（uAmp）与面亮度饱和（uSurfAmp）
   const scale = glareScale(camDist);
   const rawAmp = look.kind === "flux" ? glareFlux(camDist) : 1;
-  // 外太阳系暗适应补偿（d > 1 AU 时以 0.48 次幂衰减）：海王星 30 AU 与全景 92 AU
-  // 仍明显亮于行星光点，且保持随距离单调变暗；1 AU 以内保持 1/d²（并由 glareSurfaceFlux 饱和面亮度）
-  const amp = look.kind === "flux" && rawAmp < 1 ? Math.pow(rawAmp, 0.48) : rawAmp;
+  // 严格遵循真实 1/d² 物理光通量衰减：从地球到木星、土星、海王星及全景，
+  // 过曝眩光核按物理光学自然收缩为锐利亮星，由衍射星芒突出太阳身份
+  const amp = rawAmp;
   const surfAmp = glareSurfaceFlux(amp);
   const softRad = (SOFT_PX * 2 * Math.tan(camera.fov * Math.PI / 360)) / viewH;
   const vis = sunVisibility(camera.position, sunPos, sunRadius, bodies, softRad);
