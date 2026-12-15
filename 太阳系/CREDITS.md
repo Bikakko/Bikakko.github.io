@@ -54,7 +54,8 @@ I/F 径向剖面是逐点数据，如需逐点还原需另取数据源。
 
 ## 天体物理参数（assets/solar/bodies.js）
 
-- 轨道：JPL SSD Approximate Positions of the Planets, Table 1（J2000 要素 + 每世纪速率）
+- 行星瞬时位置：截断 VSOP87A（Bretagnon & Francou 1988, *Astron. Astrophys.* 202, 309；IMCCE 官方归档 `VSOP87A.{mer,ven,emb,mar,jup,sat,ura,nep}`，适用 1800–2050），见 `assets/solar/planet-ephemeris.js`；地球取地月系质心（EMB）以与质心摆动扣减自洽；经 JPL Horizons DE441 校准，内行星 ≤ 0.35″、木/土 ≤ 0.89″、天/海 ≤ 2.31″
+- 参考轨道与派生要素：JPL SSD Approximate Positions of the Planets, Table 1（J2000 要素 + 每世纪速率）
 - 月球位置：截断 ELP2000-82（Chapront-Touzé & Chapront 1983），按 Jean Meeus
   《Astronomical Algorithms》第 2 版第 47 章的表 47.A / 47.B（各 60 项）实现，
   见 `assets/solar/moon-ephemeris.js`；参考系转换用 IAU 1976 岁差

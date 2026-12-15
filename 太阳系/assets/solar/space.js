@@ -15,9 +15,10 @@ import {
 } from "./shaders.js";
 import { makeMinDot } from "./dots.js";
 import { makeSunGlare } from "./sun-glare.js";
-import { orbitalPointAtE } from "./orbit-math.js";
 import {
-  buildOrbitTable, nearestOnOrbit, coarseThreshold, planAdaptive, fillCameraRelative,
+  TABLE_N, buildOrbitTable, nearestOnOrbit, coarseThreshold, planAdaptive,
+  fillCameraRelative, buildOrbitEnvelope, estimatedBandWidth, bandLodWeight,
+  fillBandCameraRelative,
 } from "./orbit-tess.js";
 import { makePose } from "./pose.js";
 import { attachBodyMap } from "./textures.js";
@@ -602,36 +603,83 @@ function buildCorona(radius, opacity, color, sunUniforms) {
    3. 轨道线
    ============================================================ */
 // 折线弦高 ≈ r·θ²/8：256 段时海王星偏差约 0.023 单位（半径的 14 倍），
-// 贴近观察会明显脱离行星实际位置；8192 段降到半径的 ~1%，肉眼不可见
-const ORBIT_SEG = 8192;
+// 远景轨迹段数与 lookup 表一致（2048 点），按当前历元前后各半圈采样 VSOP87A 真实摄动轨迹
+const ORBIT_SEG = TABLE_N;
+const srgbVec = (hex) => new THREE.Vector3(
+  ((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255,
+);
+const ORBIT_FAR_COLOR = srgbVec(0x6682b5);
+const ORBIT_NEAR_COLOR = srgbVec(0xa8c8ee);
+const _orbitColorTmp = new THREE.Vector3();
 
-// 就地重写顶点，不新建几何/材质：跳到别的历元时只更新数据。
-// 轨道线统一绘制当前历元的质心参考椭圆。地球的 JPL 要素本来就是地月质心，
-// 月球造成的周期性偏移只作用于地球本体，不让轨道线追随本体而破坏闭合。
-function fillOrbitPoints(cfg, days, attr) {
+// 就地重写顶点，不新建几何/材质：直接复用 buildOrbitTable 结果，避免重复计算 VSOP87A。
+function fillOrbitPoints(cfg, days, attr, tbl = null) {
+  const src = tbl || buildOrbitTable(cfg, days);
+  const tab = src.tab;
   const arr = attr.array;
-  const v = new THREE.Vector3();
-  const T = days / 36525;
   for (let i = 0; i < ORBIT_SEG; i++) {
-    orbitalPointAtE(cfg, (i / ORBIT_SEG) * TAU, v, T);
-    arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z;
+    const j = i * 3;
+    arr[j] = tab[j]; arr[j + 1] = tab[j + 1]; arr[j + 2] = tab[j + 2];
   }
   attr.needsUpdate = true;
 }
 
-export function makeOrbitLine(cfg, days) {
+function makeOrbitLineMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: ORBIT_FAR_COLOR.clone() },
+      uOpacity: { value: 0.36 },
+      uPlanetPhase: { value: 0.5 },
+    },
+    vertexShader: /* glsl */ `
+      ${LOGDEPTH_PARS_VERT}
+      attribute float aPhase;
+      varying float vPhase;
+      void main() {
+        vPhase = aPhase;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        ${LOGDEPTH_VERT}
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      ${LOGDEPTH_PARS_FRAG}
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uPlanetPhase;
+      varying float vPhase;
+      void main() {
+        ${LOGDEPTH_FRAG}
+        // 开放轨迹两翼在背日端（days ± P/2）柔和淡出，避免非周期微小缺口或重叠接缝显眼
+        float seamFade = smoothstep(0.0, 0.012, vPhase) * smoothstep(1.0, 0.988, vPhase);
+        float rel = fract(vPhase - uPlanetPhase + 0.5) - 0.5;
+        float ahead = smoothstep(-0.08, 0.04, rel);
+        float nearP = exp(-abs(rel) * 3.8);
+        float phaseGain = mix(0.72, 1.06, ahead) + nearP * 0.24;
+        float alpha = clamp(uOpacity * seamFade * phaseGain, 0.0, 0.92);
+        if (alpha <= 0.001) discard;
+        vec3 col = uColor * (0.94 + 0.14 * nearP);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
+export function makeOrbitLine(cfg, days, tbl = null) {
   const geo = new THREE.BufferGeometry();
   const attr = new THREE.BufferAttribute(new Float32Array(ORBIT_SEG * 3), 3);
   attr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute("position", attr);
-  fillOrbitPoints(cfg, days, attr);
+  const phases = new Float32Array(ORBIT_SEG);
+  for (let i = 0; i < ORBIT_SEG; i++) phases[i] = i / (ORBIT_SEG - 1);
+  geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+  fillOrbitPoints(cfg, days, attr, tbl);
   geo.computeBoundingSphere();
-  const mat = new THREE.LineBasicMaterial({
-    color: 0x4a5a80, transparent: true, opacity: 0.34,
-    depthWrite: false,
-  });
-  // LineLoop 只增加末点到首点的绘制连接，不改变任何轨迹采样坐标。
-  return new THREE.LineLoop(geo, mat);
+  // 受摄动真实轨迹两端不闭合，改用开放 THREE.Line 避免太阳背面出现贯穿连接线
+  const line = new THREE.Line(geo, makeOrbitLineMaterial());
+  line.renderOrder = 1;
+  return line;
 }
 
 // 贴近观察时替换上面的固定折线：顶点每帧重写（自适应细分 + 相机相对坐标）。
@@ -639,6 +687,9 @@ export function makeOrbitLine(cfg, days) {
 const ORBIT_NEAR_CAP = 16384;
 // 自适应折线在屏幕上的目标段长（像素）。段长越小越圆滑，顶点也越多。
 const ORBIT_TARGET_PX = 2.5;
+// 包络带功能暂时隐藏：代码完整保留，后续调整后再打开。
+// 关闭时不创建带面几何，也不计算包络数据，只开放新的轨道计算与轨迹线。
+const ORBIT_BAND_ENABLED = false;
 
 export function orbitVisibleForFocus(orbitCfg, focusCfg) {
   return !focusCfg || orbitCfg === focusCfg;
@@ -649,16 +700,98 @@ function makeNearOrbitLine() {
   const attr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP * 3), 3);
   attr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute("position", attr);
+  const phaseAttr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP), 1);
+  phaseAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute("aPhase", phaseAttr);
   geo.setDrawRange(0, 0);
-  const mat = new THREE.LineBasicMaterial({
-    color: 0x4a5a80, transparent: true, opacity: 0.34,
-    depthWrite: false,
-  });
-  const line = new THREE.Line(geo, mat);
+  const line = new THREE.Line(geo, makeOrbitLineMaterial());
   // 顶点相对相机且每帧重写，包围球没有意义；轨道线本来也几乎总是可见
   line.frustumCulled = false;
   line.visible = false;
+  line.renderOrder = 1;
   return line;
+}
+
+// 摄动径向包络面：近景随 LOD 淡入，表达该行星在多周期摄动下的真实径向摆动范围带。
+// 使用与自适应细分同步的双侧带顶点（ORBIT_NEAR_CAP * 2 <= 32768 < 65536），
+// 通过静态 Uint16 索引组成标准三角形带网格，兼顾任意缩放零抖动与跨平台 WebGL 兼容。
+function makeOrbitBandMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uLod: { value: 0 },
+      uColor: { value: srgbVec(0x5276bd) },
+      uEdgeColor: { value: srgbVec(0x9dc0ff) },
+    },
+    vertexShader: /* glsl */ `
+      ${LOGDEPTH_PARS_VERT}
+      attribute vec3 aBandUv;
+      varying vec3 vBandUv;
+      void main() {
+        vBandUv = aBandUv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        ${LOGDEPTH_VERT}
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      ${LOGDEPTH_PARS_FRAG}
+      uniform float uLod;
+      uniform vec3 uColor;
+      uniform vec3 uEdgeColor;
+      varying vec3 vBandUv;
+      void main() {
+        ${LOGDEPTH_FRAG}
+        float u = vBandUv.x;
+        float lineU = vBandUv.y;
+        float arcU = vBandUv.z;
+        float seamFade = smoothstep(0.0, 0.008, arcU) * smoothstep(1.0, 0.992, arcU);
+        float edgeSoft = smoothstep(0.0, 0.035, u) * smoothstep(1.0, 0.965, u);
+        float fw = max(fwidth(u), 1e-5);
+        float bandPx = 1.0 / fw;
+        // 极限特写下带面远宽于视口，柔和收暗底色保持深空黑度，只留沿轨迹的轻量光晕
+        float closeFade = smoothstep(2200.0, 480.0, bandPx);
+        float rimFw = max(fw, 0.0025);
+        float rimIn = smoothstep(rimFw * 2.2, 0.0, u);
+        float rimOut = smoothstep(rimFw * 2.2, 0.0, 1.0 - u);
+        float rim = clamp(rimIn + rimOut, 0.0, 1.0);
+        float glowSigma = clamp(24.0 * fw, 0.001, 0.14);
+        float lineGlow = exp(-pow((u - lineU) / glowSigma, 2.0)) * 0.065 * edgeSoft;
+        float bodyAlpha = mix(0.012, 0.085, closeFade) * edgeSoft;
+        float alpha = clamp((bodyAlpha + lineGlow + rim * 0.22) * uLod * seamFade, 0.0, 0.45);
+        if (alpha <= 0.001) discard;
+        vec3 col = mix(uColor, uEdgeColor, clamp(rim * 0.75 + lineGlow * 3.2, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function makeOrbitBand() {
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP * 2 * 3), 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const uvAttr = new THREE.BufferAttribute(new Float32Array(ORBIT_NEAR_CAP * 2 * 3), 3);
+  uvAttr.setUsage(THREE.DynamicDrawUsage);
+  const idxCount = (ORBIT_NEAR_CAP - 1) * 6;
+  const indices = new Uint16Array(idxCount);
+  for (let i = 0; i < ORBIT_NEAR_CAP - 1; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    const o = i * 6;
+    indices[o] = a; indices[o + 1] = b; indices[o + 2] = c;
+    indices[o + 3] = b; indices[o + 4] = d; indices[o + 5] = c;
+  }
+  geo.setAttribute("position", posAttr);
+  geo.setAttribute("aBandUv", uvAttr);
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.setDrawRange(0, 0);
+
+  const mesh = new THREE.Mesh(geo, makeOrbitBandMaterial());
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.renderOrder = 0;
+  return mesh;
 }
 
 /* ============================================================
@@ -815,12 +948,14 @@ export function createSpace(scene, renderer) {
     }
 
     scene.add(group);
-    const orbitLine = makeOrbitLine(cfg, qT);
+    const orbitTable = buildOrbitTable(cfg, qT);
+    const orbitLine = makeOrbitLine(cfg, qT, orbitTable);
     scene.add(orbitLine);
-    // 贴近观察时接替 orbitLine 的自适应折线，以及它用的查找表
+    // 贴近观察时接替 orbitLine 的自适应折线，以及随 LOD 淡入的摄动径向包络带
     const orbitNear = makeNearOrbitLine();
     scene.add(orbitNear);
-    const orbitTable = buildOrbitTable(cfg, qT / 36525);
+    const orbitBand = ORBIT_BAND_ENABLED ? makeOrbitBand() : null;
+    if (orbitBand) scene.add(orbitBand);
 
     // 「最小可见光点」：天体本体严格按真实比例，全景下地球不足 0.001px，
     // 物理上不可见。这里叠一个屏幕尺寸恒定的指示光点，属于 UI 层，
@@ -829,7 +964,8 @@ export function createSpace(scene, renderer) {
     group.add(dot);
 
     planets.push({
-      cfg, group, mesh, dot, ring, satellites, orbitLine, orbitNear, orbitTable,
+      cfg, group, mesh, dot, ring, satellites,
+      orbitLine, orbitNear, orbitBand, orbitTable, orbitEpoch: qT, orbitEnvelope: null,
       pose: makePose(), spinRad: 0,
     });
     clickable.push(mesh, dot);
@@ -847,25 +983,30 @@ export function createSpace(scene, renderer) {
   const allSatellites = planets.flatMap(p => p.satellites);
   const moonRecord = allSatellites.find(s => s.cfg.name === "月球") || null;
 
-  // 跳到别的历元时重采轨道线：JPL 要素带每世纪长期项，1850 年的椭圆
-  // 相对 2026 年已转了半度多，不重画的话行星会明显脱离自己的轨道。
-  let orbitEpoch = qT;
+  // 时间跳变或行星跑出采样窗中心较远时按需重采（单星覆盖 [days - P/2, days + P/2]，
+  // 故只需在偏移超过 0.25 周期时才重构；包络带跨百年尺度，仅跨半世纪以上才清缓存）。
   function rebuildOrbits(days) {
-    if (Math.abs(days - orbitEpoch) < 30) return;
-    orbitEpoch = days;
     for (const p of planets) {
-      const attr = p.orbitLine.geometry.getAttribute("position");
-      fillOrbitPoints(p.cfg, days, attr);
-      p.orbitLine.geometry.computeBoundingSphere();
-      p.orbitTable = buildOrbitTable(p.cfg, days / 36525);
+      const rebuildThresh = Math.max(2, p.cfg.orbitDays * 0.25);
+      if (Math.abs(days - p.orbitEpoch) >= rebuildThresh) {
+        p.orbitEpoch = days;
+        p.orbitTable = buildOrbitTable(p.cfg, days);
+        const attr = p.orbitLine.geometry.getAttribute("position");
+        fillOrbitPoints(p.cfg, days, attr, p.orbitTable);
+        p.orbitLine.geometry.computeBoundingSphere();
+      }
+      if (p.orbitEnvelope && Math.abs(days - p.orbitEnvelope.epochDays) > 18262.5) {
+        p.orbitEnvelope = null;
+      }
     }
   }
 
-  // 每帧在相机就位之后调用：哪条轨道离相机近到固定折线会露出折角，
-  // 就把它换成自适应细分 + 相机相对坐标的折线，其余轨道沿用远景折线。
-  // 聚焦某个天体时隐藏其余天体的轨道；退出聚焦时无论远近都恢复远景轨道可见性。
+  // 每帧在相机就位之后调用：
+  // 1. 哪条轨道离相机近到固定折线会露出折角，就切换至自适应细分 + 相机相对折线；
+  // 2. 依据包络带在屏幕上的投影宽度做 LOD：远景（≤ 3 px）完全隐藏面只显示单线，
+  //    近景（≥ 18 px）按需延迟构建摄动径向包络面并淡出实线-带面组合。
   const orbitIdx = new Float64Array(ORBIT_NEAR_CAP);
-  function updateOrbits(camera, viewportH, focusCfg = null) {
+  function updateOrbits(camera, viewportH, focusCfg = null, simTime = null) {
     const fPx = (viewportH / 2) / Math.tan(camera.fov * Math.PI / 360);
     const kappa = ORBIT_TARGET_PX / fPx;
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
@@ -873,16 +1014,56 @@ export function createSpace(scene, renderer) {
       if (!orbitVisibleForFocus(p.cfg, focusCfg)) {
         p.orbitNear.visible = false;
         p.orbitLine.visible = false;
+        if (p.orbitBand) p.orbitBand.visible = false;
         continue;
       }
       const tbl = p.orbitTable;
+      const nearDist = nearestOnOrbit(tbl, cx, cy, cz).dist;
       const near = coarseThreshold(tbl, fPx, ORBIT_TARGET_PX);
-      if (nearestOnOrbit(tbl, cx, cy, cz).dist < near) {
-        const count = planAdaptive(tbl, cx, cy, cz, kappa, orbitIdx);
-        const attr = p.orbitNear.geometry.getAttribute("position");
-        fillCameraRelative(tbl, orbitIdx, count, cx, cy, cz, attr.array);
+      const useNearLine = nearDist < near;
+
+      let lod = 0;
+      if (ORBIT_BAND_ENABLED) {
+        // LOD：未构建包络表前先按行星尺度估计宽度，快接近 3 px 阈值前延迟构表一次
+        const estW = estimatedBandWidth(p.cfg, p.orbitEnvelope);
+        if (!p.orbitEnvelope && (estW * fPx) / Math.max(nearDist, 1e-6) > 1.5) {
+          p.orbitEnvelope = buildOrbitEnvelope(p.cfg, p.orbitEpoch, tbl);
+        }
+        const planetDist = Math.hypot(
+          p.group.position.x - cx, p.group.position.y - cy, p.group.position.z - cz,
+        );
+        lod = p.orbitEnvelope
+          ? bandLodWeight(p.orbitEnvelope.meanWidth, nearDist, fPx, planetDist, p.cfg.radius)
+          : 0;
+      }
+
+      // 实线在近景面展开时温和提亮，清晰锚定当前瞬时轨迹，并同步行星当前历元相位
+      const lineOpacity = 0.36 + 0.30 * lod;
+      _orbitColorTmp.copy(ORBIT_FAR_COLOR).lerp(ORBIT_NEAR_COLOR, lod);
+      const planetPhase = simTime !== null && Number.isFinite(simTime)
+        ? Math.max(0, Math.min(1, (simTime - p.orbitEpoch) / tbl.spanDays + 0.5))
+        : 0.5;
+      p.orbitLine.material.uniforms.uOpacity.value = lineOpacity;
+      p.orbitLine.material.uniforms.uColor.value.copy(_orbitColorTmp);
+      p.orbitLine.material.uniforms.uPlanetPhase.value = planetPhase;
+      p.orbitNear.material.uniforms.uOpacity.value = lineOpacity;
+      p.orbitNear.material.uniforms.uColor.value.copy(_orbitColorTmp);
+      p.orbitNear.material.uniforms.uPlanetPhase.value = planetPhase;
+
+      const needAdaptive = useNearLine || lod > 0.005;
+      let count = 0;
+      if (needAdaptive) {
+        count = planAdaptive(tbl, cx, cy, cz, kappa, orbitIdx);
+      }
+
+      if (useNearLine) {
+        const nearGeo = p.orbitNear.geometry;
+        const attr = nearGeo.getAttribute("position");
+        const phaseAttr = nearGeo.getAttribute("aPhase");
+        fillCameraRelative(tbl, orbitIdx, count, cx, cy, cz, attr.array, phaseAttr.array);
         attr.needsUpdate = true;
-        p.orbitNear.geometry.setDrawRange(0, count);
+        phaseAttr.needsUpdate = true;
+        nearGeo.setDrawRange(0, count);
         // 顶点已是「世界坐标 − 相机位置」，对象放在相机处让
         // modelViewMatrix 的平移分量恒为 0，只剩旋转，避免 float32 相消
         p.orbitNear.position.copy(camera.position);
@@ -891,6 +1072,23 @@ export function createSpace(scene, renderer) {
       } else {
         p.orbitNear.visible = false;
         p.orbitLine.visible = true;
+      }
+
+      if (ORBIT_BAND_ENABLED && lod > 0.005 && p.orbitEnvelope && p.orbitBand && count > 1) {
+        const bGeo = p.orbitBand.geometry;
+        const posAttr = bGeo.getAttribute("position");
+        const uvAttr = bGeo.getAttribute("aBandUv");
+        fillBandCameraRelative(
+          tbl, p.orbitEnvelope, orbitIdx, count, cx, cy, cz, posAttr.array, uvAttr.array,
+        );
+        posAttr.needsUpdate = true;
+        uvAttr.needsUpdate = true;
+        bGeo.setDrawRange(0, (count - 1) * 6);
+        p.orbitBand.position.copy(camera.position);
+        p.orbitBand.material.uniforms.uLod.value = lod;
+        p.orbitBand.visible = true;
+      } else if (p.orbitBand) {
+        p.orbitBand.visible = false;
       }
     }
   }

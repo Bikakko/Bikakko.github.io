@@ -165,7 +165,7 @@ function animate() {
   const focus = rig.getFocusTarget();
   // 轨道线按本帧相机位置重采样：贴近轨道时换成自适应细分，避免折角；
   // 聚焦天体时隐藏其余天体轨道
-  space.updateOrbits(camera, innerHeight, focus ? focus.cfg : null);
+  space.updateOrbits(camera, innerHeight, focus ? focus.cfg : null, simTime);
   // 环的光度学/阴影几何量必须在相机就位之后换算（要用本帧相机位置）
   for (const p of planets) updateRingShading(p, camera);
 

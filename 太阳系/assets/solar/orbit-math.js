@@ -1,7 +1,9 @@
 /* ============================================================
    轨道数学（无 three 依赖，可在 Node 直接测试）
-   - 行星：JPL SSD Table 1 的 J2000 要素 + 每世纪线性速率
-     （有效区间 1800–2050；不含 Table 2b 的 b/c/s/f 附加项）
+   - 行星：cfg.ephemeris 标记后改走截断 VSOP87A（planet-ephemeris.js，
+     J2000 动力学黄道直角坐标含完整相互摄动；地球取 EMB 口径）。
+     JPL SSD Table 1 要素与 rates 仍保留给参考轨道线（orbitalPointAtE）
+     与派生统计（elementsAt）使用。
    - 月球：cfg.ephemeris 标记后改走截断 ELP2000-82（moon-ephemeris.js），
      平均要素仅保留给派生量（平均距离、倾角、质量比等）使用
    - 无速率的简化轨道：固定恒星周期
@@ -10,6 +12,7 @@
 import { AU_UNIT, TAU, DEG, KM_PER_UNIT } from "./config.js";
 import { PLANETS, SUN_CFG } from "./bodies.js";
 import { moonGeocentricPosition } from "./moon-ephemeris.js";
+import { planetHeliocentricPosition } from "./planet-ephemeris.js";
 
 export function solveKepler(M, e) {
   const m = ((M % TAU) + TAU) % TAU;
@@ -92,10 +95,11 @@ export function barycenterCorrectedPosition(cfg, days, out) {
 export function orbitalPosition(cfg, days, out) {
   if (!(cfg.orbitDays > 0) || !Number.isFinite(days)) return out.set(0, 0, 0);
 
-  // 月球不是二体问题：平均要素 + 开普勒椭圆会差出 16,000 km / 2.5°。
-  // cfg.ephemeris 标记的天体改走各自的星历模型（见 moon-ephemeris.js），
-  // 位置口径仍是「相对母天体」，因此地月质心修正与每帧定位都能直接复用。
-  if (cfg.ephemeris) return moonGeocentricPosition(days, out);
+  // 高精度行星星历（VSOP87A）与月球星历（ELP2000-82）：
+  // 位置口径均仍是「相对母天体」（太阳系行星相对太阳；地球为 EMB，由
+  // barycenterCorrectedPosition 扣回月球偏移），每帧定位与质心修正直接复用。
+  if (cfg.ephemeris === "elp2000-truncated") return moonGeocentricPosition(days, out);
+  if (cfg.ephemeris) return planetHeliocentricPosition(cfg.ephemeris, days, out);
 
   const T = days / 36525;
   const el = elementsAt(cfg, T);

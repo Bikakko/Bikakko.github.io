@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildOrbitTable, sampleOrbit, nearestOnOrbit, coarseThreshold,
-  planAdaptive, fillCameraRelative, TABLE_N,
+  planAdaptive, fillCameraRelative, buildOrbitEnvelope, sampleEnvelopeAt,
+  bandLodWeight, fillBandCameraRelative, TABLE_N, ENV_BINS,
 } from "../assets/solar/orbit-tess.js";
-import { orbitalPointAtE } from "../assets/solar/orbit-math.js";
+import { orbitalPosition } from "../assets/solar/orbit-math.js";
 import { PLANETS } from "../assets/solar/bodies.js";
+import { KM_PER_UNIT } from "../assets/solar/config.js";
 
 const TAU = Math.PI * 2;
 const out = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } });
@@ -74,35 +76,42 @@ function cameraAlongOrbit(tbl, cfg) {
   return { eye, axes: viewAxes(eye, p0) };
 }
 
-test("查找表在整数索引处与轨道要素解析解一致", () => {
+test("查找表在整数索引处与当前历元前后 VSOP87A 瞬时位置一致", () => {
   const cfg = PLANETS.find(p => p.name === "地球");
-  const T = 0.2694;
-  const tbl = buildOrbitTable(cfg, T);
+  const days = 9846;
+  const tbl = buildOrbitTable(cfg, days);
   assert.equal(tbl.n, TABLE_N);
   assert.ok(tbl.ds > 0 && Number.isFinite(tbl.ds));
   const v = out(), ref = out();
-  for (const i of [0, 1, 777, 4096, TABLE_N - 1]) {
+  for (const i of [0, 1, 777, 1024, TABLE_N - 1]) {
     sampleOrbit(tbl, i, v);
-    orbitalPointAtE(cfg, (i / TABLE_N) * TAU, ref, T);
+    const t = days + (i / (TABLE_N - 1) - 0.5) * cfg.orbitDays;
+    orbitalPosition(cfg, t, ref);
     assert.ok(Math.abs(v.x - ref.x) < 1e-12, `索引 ${i} x`);
     assert.ok(Math.abs(v.y - ref.y) < 1e-12, `索引 ${i} y`);
     assert.ok(Math.abs(v.z - ref.z) < 1e-12, `索引 ${i} z`);
   }
 });
 
-test("插值在表项之间仍然贴合真实弧线（远小于一个像素）", () => {
+test("插值在表项之间仍然贴合真实摄动轨迹（含首尾端区，远小于一个像素）", () => {
   const cfg = PLANETS.find(p => p.name === "海王星");
-  const T = 0.2694;
-  const tbl = buildOrbitTable(cfg, T);
+  const days = 9846;
+  const tbl = buildOrbitTable(cfg, days);
   const v = out(), ref = out();
   let worst = 0;
-  for (let k = 0; k < 400; k++) {
-    const idx = k * 19.37 + 0.5;      // 落在两个表项之间
+  for (const idx of [0.5, TABLE_N - 1.5]) {
     sampleOrbit(tbl, idx, v);
-    orbitalPointAtE(cfg, (idx / TABLE_N) * TAU, ref, T);
+    const t = days + (idx / (TABLE_N - 1) - 0.5) * cfg.orbitDays;
+    orbitalPosition(cfg, t, ref);
     worst = Math.max(worst, Math.hypot(v.x - ref.x, v.y - ref.y, v.z - ref.z));
   }
-  // 相机最近能到海王星表面 1.05 倍半径（≈1.7e-3 单位），偏差须远小于一个像素
+  for (let k = 1; k < TABLE_N - 2; k += 10) {
+    const idx = k + 0.5;
+    sampleOrbit(tbl, idx, v);
+    const t = days + (idx / (TABLE_N - 1) - 0.5) * cfg.orbitDays;
+    orbitalPosition(cfg, t, ref);
+    worst = Math.max(worst, Math.hypot(v.x - ref.x, v.y - ref.y, v.z - ref.z));
+  }
   const px = (worst / (cfg.radius * 1.05)) * F_PX;
   assert.ok(px < 0.05, `最大偏差 ${worst.toExponential(2)} 单位 ≈ ${px.toFixed(4)} px`);
 });
@@ -111,7 +120,7 @@ test("nearestOnOrbit 找到的确实是轨道上离相机最近的点", () => {
   const cfg = PLANETS.find(p => p.name === "木星");
   const tbl = buildOrbitTable(cfg, 0);
   const v = out();
-  for (const i of [0, 1234, 6000]) {
+  for (const i of [0, 1234, TABLE_N - 1]) {
     sampleOrbit(tbl, i, v);
     const cam = [v.x + 0.01, v.y + 0.02, v.z - 0.015];
     const near = nearestOnOrbit(tbl, cam[0], cam[1], cam[2]);
@@ -127,9 +136,9 @@ test("coarseThreshold 随视口放大而变大（视口越高，同样段长在�
   assert.ok(Math.abs(coarseThreshold(tbl, 1000, 2.5) - 400 * tbl.ds) < 1e-12);
 });
 
-test("自适应折线首尾闭合，且比固定 8192 段平滑得多", () => {
+test("开放自适应折线首尾夹取不回卷，且比固定 2048 段平滑得多", () => {
   for (const cfg of PLANETS) {
-    const tbl = buildOrbitTable(cfg, 0.2694);
+    const tbl = buildOrbitTable(cfg, 9846);
     const { eye, axes } = cameraAlongOrbit(tbl, cfg);
     assert.ok(
       nearestOnOrbit(tbl, eye[0], eye[1], eye[2]).dist < coarseThreshold(tbl, F_PX, TARGET_PX),
@@ -139,29 +148,72 @@ test("自适应折线首尾闭合，且比固定 8192 段平滑得多", () => {
     const idxList = new Float64Array(CAP);
     const count = planAdaptive(tbl, eye[0], eye[1], eye[2], KAPPA, idxList);
     assert.ok(count > TABLE_N && count <= CAP, `${cfg.name} 顶点数 ${count}`);
+    assert.equal(idxList[0], 0, `${cfg.name} 起点夹取在 0`);
+    assert.equal(idxList[count - 1], TABLE_N - 1, `${cfg.name} 终点夹取在 N-1`);
 
     const pos = new Float32Array(CAP * 3);
     fillCameraRelative(tbl, idxList, count, eye[0], eye[1], eye[2], pos);
-    // 首尾顶点是同一个轨道点，折线闭合
-    const gap = Math.hypot(
-      pos[0] - pos[(count - 1) * 3],
-      pos[1] - pos[(count - 1) * 3 + 1],
-      pos[2] - pos[(count - 1) * 3 + 2],
-    );
-    assert.ok(gap < 1e-6, `${cfg.name} 首尾闭合差 ${gap}`);
 
-    // 对照：固定 8192 段在同样机位下的屏幕段长
-    const base = new Float32Array((TABLE_N + 1) * 3);
-    for (let i = 0; i <= TABLE_N; i++) {
-      const j = (i % TABLE_N) * 3;
-      base[i * 3] = tbl.tab[j] - eye[0];
-      base[i * 3 + 1] = tbl.tab[j + 1] - eye[1];
-      base[i * 3 + 2] = tbl.tab[j + 2] - eye[2];
+    // 对照：固定 2048 段在同样机位下的屏幕段长
+    const base = new Float32Array(TABLE_N * 3);
+    for (let i = 0; i < TABLE_N; i++) {
+      const j = i * 3;
+      base[j] = tbl.tab[j] - eye[0];
+      base[j + 1] = tbl.tab[j + 1] - eye[1];
+      base[j + 2] = tbl.tab[j + 2] - eye[2];
     }
-    const coarse = maxScreenSegment(axes, base, TABLE_N + 1);
+    const coarse = maxScreenSegment(axes, base, TABLE_N);
     const fine = maxScreenSegment(axes, pos, count);
     assert.ok(fine < TARGET_PX * 1.5, `${cfg.name} 自适应段长 ${fine.toFixed(2)} px`);
     assert.ok(coarse > 100, `${cfg.name} 固定折线段长 ${coarse.toFixed(1)} px 应明显暴露折角`);
     assert.ok(fine < coarse / 30, `${cfg.name}：${fine.toFixed(2)} px 应远小于 ${coarse.toFixed(1)} px`);
   }
+});
+
+test("摄动径向包络带：全八大行星包络完备且 100% 包住当前瞬时轨迹，远景 LOD 为 0", () => {
+  const days = 9846;
+  const idxList = new Float64Array(CAP);
+  for (const cfg of PLANETS) {
+    const tbl = buildOrbitTable(cfg, days);
+    const env = buildOrbitEnvelope(cfg, days, tbl);
+    assert.equal(env.bins, ENV_BINS);
+    assert.ok(env.minWidth > 0 && env.maxWidth >= env.minWidth, `${cfg.name} 带宽合法`);
+    // 任意采样点上的当前轨迹严格落入包络带 [rMin, rMax] 内
+    for (let i = 0; i < tbl.n; i += 8) {
+      const x = tbl.tab[i * 3], y = tbl.tab[i * 3 + 1], z = tbl.tab[i * 3 + 2];
+      const rNow = Math.hypot(x, y, z);
+      const { rMin, rMax } = sampleEnvelopeAt(env, x, z);
+      assert.ok(rNow >= rMin - 1e-9 && rNow <= rMax + 1e-9, `${cfg.name} 第 ${i} 点外凸出包络`);
+    }
+    // 远景（距太阳 500 单位全太阳系视角）LOD 必须严格归 0，仅近景才展开
+    assert.equal(bandLodWeight(env.meanWidth, 500, F_PX), 0, `${cfg.name} 远景面应隐藏`);
+    assert.ok(bandLodWeight(env.meanWidth, env.meanWidth * 20, F_PX) > 0.9, `${cfg.name} 近景面应展开`);
+    // 贴近天体本体特写（≤ 16R，含默认 11.2R 聚焦距离）时面应完全收起，避免遮罩球面纹理；退至 36R 后展开
+    assert.equal(bandLodWeight(env.meanWidth, cfg.radius * 11.5, F_PX, cfg.radius * 11.5, cfg.radius), 0, `${cfg.name} 默认聚焦特写应隐藏包络面`);
+    assert.ok(bandLodWeight(env.meanWidth, env.meanWidth * 20, F_PX, cfg.radius * 36, cfg.radius) > 0.9, `${cfg.name} 退至轨道尺度应展开包络面`);
+  }
+
+  // 验证土星近景带面顶点的三角形带构造与 uSide/lineU 属性正确且无 NaN
+  const sat = PLANETS.find(p => p.name === "土星");
+  const tbl = buildOrbitTable(sat, days);
+  const env = buildOrbitEnvelope(sat, days, tbl);
+  assert.ok(env.maxWidth * KM_PER_UNIT > 2e6, "土星摄动包络带最大宽度应达数百万 km");
+  const { eye } = cameraAlongOrbit(tbl, sat);
+  const count = planAdaptive(tbl, eye[0], eye[1], eye[2], KAPPA, idxList);
+  const bPos = new Float32Array(CAP * 2 * 3);
+  const bUv = new Float32Array(CAP * 2 * 3);
+  const linePhase = new Float32Array(CAP);
+  const lPos = new Float32Array(CAP * 3);
+  fillCameraRelative(tbl, idxList, count, eye[0], eye[1], eye[2], lPos, linePhase);
+  fillBandCameraRelative(tbl, env, idxList, count, eye[0], eye[1], eye[2], bPos, bUv);
+  for (let k = 0; k < count; k++) {
+    assert.equal(bUv[k * 6], 0);
+    assert.equal(bUv[k * 6 + 3], 1);
+    assert.ok(bUv[k * 6 + 1] >= 0 && bUv[k * 6 + 1] <= 1);
+    assert.equal(bUv[k * 6 + 2], linePhase[k], "包络带 arcU 应与自适应轨道历元相位一致");
+    assert.ok(Number.isFinite(bPos[k * 6]) && Number.isFinite(bPos[k * 6 + 3]));
+    if (k > 0) assert.ok(bUv[k * 6 + 2] >= bUv[(k - 1) * 6 + 2], "arcU 必须随表索引单调递增");
+  }
+  assert.equal(linePhase[0], 0);
+  assert.equal(linePhase[count - 1], 1);
 });

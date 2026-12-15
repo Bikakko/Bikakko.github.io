@@ -40,8 +40,8 @@ test("3D 光球半径 = 光行时 × 光速，t=0 时不小于日面半径", () 
   assert.ok(frontRadius(15005) > 300);
 });
 
-test("八颗行星在 J2000 的光行时（用瞬时距离，非平均半长轴）", () => {
-  const EXPECTED = [232.8, 359.4, 490.7, 694.2, 2478.7, 4577.0, 9941.0, 15028.7];
+test("八颗行星在 J2000 的光行时（用 VSOP87A 瞬时距离，与 DE441 一致）", () => {
+  const EXPECTED = [232.8, 359.4, 490.7, 694.2, 2477.8, 4582.8, 9942.2, 15030.3];
   const got = lightArrivals(0);
   assert.equal(got.length, 8);
   for (let i = 0; i < 8; i++) {

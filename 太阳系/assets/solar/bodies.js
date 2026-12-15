@@ -4,9 +4,10 @@
    自转、表面参数与专属特征；段与段之间不互相依赖。
 
    数据来源：
-   - 轨道：JPL SSD Approximate Positions of the Planets, Table 1
-     （J2000 要素 + 每世纪线性速率，有效区间 1800–2050；
-       不含 Table 2b 的 b/c/s/f 附加项，长期跨度精度有限）
+   - 轨道与位置：瞬时位置走截断 VSOP87A（IMCCE Bretagnon & Francou 1988，
+     planet-ephemeris.js，含八大行星相互摄动，地球取 EMB）；
+     JPL SSD Table 1（J2000 要素 + 每世纪线性速率，有效区间 1800–2050）
+     保留给参考轨道线、信息卡与派生要素使用
    - 半径/卫星数：NSSDCA Planetary Fact Sheets（卫星数为 2026-11 JPL 快照）；
      水星平均半径改用 IAU 2015 / JPL SSD 物理参数表的 2439.4 km（见水星段注释）
    - 自转：IAU WGCCRE 2015 / NAIF pck00011.tpc
@@ -117,6 +118,7 @@ const MERCURY = defineBody({
   varpiDeg: 77.45779628, meanLonDeg: 252.25032350,
   orbitDays: 87.969,
   rates: jplRates(0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081),
+  ephemeris: "vsop87a-mercury",
 
   pole: {
     raDeg: 281.0103, decDeg: 61.4155,
@@ -160,6 +162,7 @@ const VENUS = defineBody({
   varpiDeg: 131.60246718, meanLonDeg: 181.97909950,
   orbitDays: 224.701,
   rates: jplRates(0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418),
+  ephemeris: "vsop87a-venus",
 
   pole: {
     raDeg: 272.76, decDeg: 67.16,
@@ -310,6 +313,7 @@ const EARTH = defineBody({
   varpiDeg: 102.93768193, meanLonDeg: 100.46457166,
   orbitDays: 365.256,
   rates: jplRates(0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0.0),
+  ephemeris: "vsop87a-emb",
 
   pole: {
     raDeg: 0.0, decDeg: 90.0,
@@ -351,6 +355,7 @@ const MARS = defineBody({
   varpiDeg: 336.05637041, meanLonDeg: 355.44656795,
   orbitDays: 686.98,
   rates: jplRates(0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343),
+  ephemeris: "vsop87a-mars",
 
   pole: {
     raDeg: 317.269202, decDeg: 54.432516,
@@ -415,6 +420,7 @@ const JUPITER = defineBody({
   varpiDeg: 14.72847983, meanLonDeg: 34.39644051,
   orbitDays: 4332.59,
   rates: jplRates(-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106),
+  ephemeris: "vsop87a-jupiter",
 
   pole: {
     raDeg: 268.056595, decDeg: 64.495303,
@@ -456,6 +462,7 @@ const SATURN = defineBody({
   varpiDeg: 92.59887831, meanLonDeg: 49.95424423,
   orbitDays: 10759.2,
   rates: jplRates(-0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794),
+  ephemeris: "vsop87a-saturn",
 
   pole: {
     raDeg: 40.589, decDeg: 83.537,
@@ -526,6 +533,7 @@ const URANUS = defineBody({
   varpiDeg: 170.95427630, meanLonDeg: 313.23810451,
   orbitDays: 30685.4,
   rates: jplRates(-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589),
+  ephemeris: "vsop87a-uranus",
 
   pole: {
     raDeg: 257.311, decDeg: -15.175,
@@ -575,6 +583,7 @@ const NEPTUNE = defineBody({
   varpiDeg: 44.96476227, meanLonDeg: 304.87997031,
   orbitDays: 60189.0,
   rates: jplRates(0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664),
+  ephemeris: "vsop87a-neptune",
 
   pole: {
     raDeg: 299.36, decDeg: 43.46,

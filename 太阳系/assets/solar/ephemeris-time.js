@@ -253,10 +253,10 @@ export const MODEL_MAX_YEAR = 2050;
 export function accuracyNote(utcMs) {
   const y = civilParts(utcMs, 0).year;
   if (y < MODEL_MIN_YEAR || y > MODEL_MAX_YEAR) {
-    return { level: "out", text: `超出 JPL 要素适用区间 ${MODEL_MIN_YEAR}–${MODEL_MAX_YEAR}，位置仅供参考` };
+    return { level: "out", text: `超出星历适用区间 ${MODEL_MIN_YEAR}–${MODEL_MAX_YEAR}，位置仅供参考` };
   }
   if (utcMs >= TAI_UTC_FIRST) {
-    return { level: "exact", text: "轨道 JPL 要素 · 自转 IAU 要素 · ΔT 由闰秒表精确给出" };
+    return { level: "exact", text: "轨道 VSOP87A · 自转 IAU 要素 · ΔT 由闰秒表精确给出" };
   }
-  return { level: "approx", text: "轨道 JPL 要素 · 自转 IAU 要素 · ΔT 取历史拟合值" };
+  return { level: "approx", text: "轨道 VSOP87A · 自转 IAU 要素 · ΔT 取历史拟合值" };
 }

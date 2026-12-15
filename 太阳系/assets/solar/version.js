@@ -5,4 +5,4 @@
    `window.__solarBuild` 都从这里取；`npm run build` 也会把它写进
    产物 index.html，静态页面不跑 JS 也能显示正确版本。
    ============================================================ */
-export const BUILD_DATE = "2026-12-13";
+export const BUILD_DATE = "2026-12-15";

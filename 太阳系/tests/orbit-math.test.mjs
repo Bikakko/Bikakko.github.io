@@ -129,16 +129,19 @@ test("elementsAt 在 T=0 返回 J2000 要素，按速率线性外推并夹住偏
   assert.equal(elementsAt({ ...cfg, e: 0.2 }, -100).e, 0);
 });
 
-test("长期项在 J2000 不改变位置，只作用于非 J2000 历元", () => {
+test("开普勒路径的长期项在 J2000 不改变位置，只作用于非 J2000 历元", () => {
   for (const cfg of PLANETS) {
-    const withRates = orbitalPosition(cfg, 0, out());
-    const stripped = { ...cfg, rates: undefined };
+    assert.ok(typeof cfg.ephemeris === "string" && cfg.ephemeris.startsWith("vsop87a-"),
+      `${cfg.name} 应挂接 VSOP87A 行星星历`);
+    const kepler = { ...cfg, ephemeris: undefined };
+    const withRates = orbitalPosition(kepler, 0, out());
+    const stripped = { ...kepler, rates: undefined };
     const without = orbitalPosition(stripped, 0, out());
     assert.ok(close(withRates.x, without.x, 1e-9)
       && close(withRates.y, without.y, 1e-9)
       && close(withRates.z, without.z, 1e-9), `${cfg.name} J2000 位置不应改变`);
 
-    const a = orbitalPosition(cfg, 36525, out());
+    const a = orbitalPosition(kepler, 36525, out());
     const b = orbitalPosition(stripped, 36525, out());
     assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 1e-6,
       `${cfg.name} 长期项未生效`);
@@ -169,17 +172,21 @@ test("地月质心偏移始终约 4670 km（在近/远地点之间）", () => {
   }
 });
 
-test("轨道线绘制闭合的质心参考椭圆，地球本体摆动不传入轨道线", () => {
+test("轨道线绘制当前历元前后的真实 VSOP87A 开放轨迹，地球本体摆动不传入轨道线", () => {
   const days = 123.4;
   for (const cfg of PLANETS) {
     const line = makeOrbitLine(cfg, days);
     const attr = line.geometry.getAttribute("position");
-    assert.ok(line.isLineLoop, `${cfg.name} 必须绘制闭合线段`);
-    assert.equal(attr.count, 8192, `${cfg.name} 不额外复制首点`);
+    const phase = line.geometry.getAttribute("aPhase");
+    assert.ok(line.isLine && !line.isLineLoop, `${cfg.name} 必须绘制开放 Line（不强制首尾连线）`);
+    assert.equal(attr.count, 2048, `${cfg.name} 顶点数`);
+    assert.equal(phase.getX(0), 0);
+    assert.equal(phase.getX(attr.count - 1), 1);
+    assert.ok(line.material.uniforms?.uColor && line.material.uniforms?.uOpacity && line.material.uniforms?.uPlanetPhase);
 
-    const lastFraction = (attr.count - 1) / attr.count;
-    const first = orbitalPointAtE(cfg, 0, out(), days / 36525);
-    const last = orbitalPointAtE(cfg, lastFraction * TAU, out(), days / 36525);
+    const span = cfg.orbitDays;
+    const first = orbitalPosition(cfg, days - 0.5 * span, out());
+    const last = orbitalPosition(cfg, days + 0.5 * span, out());
     for (const [i, expected] of [[0, first], [attr.count - 1, last]]) {
       // 顶点缓冲是 Float32Array：与理论值的 float32 舍入结果逐位一致。
       assert.equal(attr.getX(i), Math.fround(expected.x), `${cfg.name} 顶点 ${i} x`);
@@ -188,7 +195,7 @@ test("轨道线绘制闭合的质心参考椭圆，地球本体摆动不传入�
     }
   }
 
-  // 地球轨道 cfg 对应地月质心；本体位置则由另一函数扣除月球质量比偏移。
+  // 地球轨道 cfg 对应地月质心 EMB；本体位置则由另一函数扣除月球质量比偏移。
   const earth = PLANETS.find(p => p.name === "地球");
   const bary = orbitalPosition(earth, days, out());
   const body = barycenterCorrectedPosition(earth, days, out());
